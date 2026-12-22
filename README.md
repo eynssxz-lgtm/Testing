@@ -26,8 +26,8 @@ item, Philippine date and time, feedback, and proof image.
    destinations. Submit orders with `/order` in the relevant ticket channel, then
    use `/queue` there to post its latest order details (the ticket owner must have
    an explicit member view permission; support defaults to the command user, or
-   can be selected with the `support` option). The server must have custom emojis
-   named `hearts7` and `nami25`. Use `/vouch` with the buyer,
+   can be selected with the `support` option). The server must have a custom emoji
+   named `hearts7` for the queue decoration. Use `/vouch` with the buyer,
    item, feedback, and an image attachment to preview a vouch, then confirm
    sending it or cancel. Use `/say` with a message to post it as the bot in the
    channel where the command was entered.

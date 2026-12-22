@@ -1053,10 +1053,9 @@ async def post_queue(
         return
 
     hearts_emoji = discord.utils.get(guild.emojis, name="hearts7")
-    nami_emoji = discord.utils.get(guild.emojis, name="nami25")
-    if hearts_emoji is None or nami_emoji is None:
+    if hearts_emoji is None:
         await interaction.response.send_message(
-            "This server needs custom emojis named `hearts7` and `nami25` "
+            "This server needs a custom emoji named `hearts7` "
             "before I can post the queue template.",
             ephemeral=True,
         )
@@ -1106,10 +1105,10 @@ async def post_queue(
     queue_message = (
         f"-# ~~                                           {hearts_emoji}                                          ~~\n"
         "**𓎟𓎟𓎟𓎟𓎟  σrdᧉr quᧉuᧉ  𓎟𓎟𓎟𓎟𓎟**\n\n"
-        f"                  **(๑ᵔ⤙ᵔ๑)**    {buyer.mention}\n"
-        f"{nami_emoji} **꒰ ιtᧉm ꒱**       {order['item']}\n"
-        f"{nami_emoji} **꒰ pαιd vια ꒱**       {order['mop']}\n"
-        f"{nami_emoji} **꒰ stαtus ꒱**       {str(order['status']).title()}\n\n"
+        f"                   **(๑ᵔ⤙ᵔ๑)**    @usᧉr {buyer.mention}\n"
+        f"<:covwxdot:1578690594736177222> **꒰ ιtᧉm ꒱**       {order['item']}\n"
+        f"<:covwxdot:1578690594736177222>  **꒰ pαιd vια ꒱**       {order['mop']}\n"
+        f"<:covwxdot:1578690594736177222>  **꒰ stαtus ꒱**       {str(order['status']).title()}\n\n"
         f"**𓎟𓎟𓎟  sᧉrvᧉd  by  :  {support_member.mention}  𓎟𓎟𓎟**\n"
         f"-# ~~                                           {hearts_emoji}                                          ~~"
     )

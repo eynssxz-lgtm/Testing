@@ -624,17 +624,22 @@ def render_order(order: dict[str, Any]) -> str:
     supported_by = (
         f"<@{supported_by_id}>" if supported_by_id is not None else "unknown"
     )
-    status = str(order["status"]).title()
+    submitted_channel_id = order.get("submitted_channel_id")
+    channel = (
+        f"<#{submitted_channel_id}>"
+        if submitted_channel_id is not None
+        else order["submitted_channel_name"]
+    )
     return (
         f"-# _ _             ~~                                           {HEARTS_EMOJI}                                          ~~\n"
-        "**𓎟𓎟𓎟𓎟𓎟  σrdᧉr quᧉuᧉ  𓎟𓎟𓎟𓎟𓎟**\n\n"
-        f"_ _                          **(๑ᵔ⤙ᵔ๑)**    @usᧉr {buyer}\n"
+        "_ _            **𓎟𓎟𓎟𓎟𓎟  σrdᧉr quᧉuᧉ  𓎟𓎟𓎟𓎟𓎟**\n\n"
+        f"_ _                      {channel}  **(๑ᵔ⤙ᵔ๑)** {buyer}\n"
         f"_ _         <:covwxdot:1578690594736177222> ** ꒰ ιtᧉm ꒱**       {order['item']}\n"
         f"_ _         <:covwxdot:1578690594736177222>  **꒰ pαιd vια ꒱**       {order['mop']}\n"
-        f"_ _         <:covwxdot:1578690594736177222>  **꒰ stαtus ꒱**       {status}\n"
+        "_ _         <:covwxdot:1578690594736177222>  **꒰ stαtus ꒱**       Noted\n"
         "_ _\n"
         f"_ _           **𓎟𓎟𓎟  sᧉrvᧉd  by  :  {supported_by}  𓎟𓎟𓎟**\n"
-        f"-# _ _             ~~                                           {HEARTS_EMOJI}                                          ~~"
+        f"-# _ _             ~~                                               {HEARTS_EMOJI}                                          ~~"
     )
 
 
@@ -858,6 +863,38 @@ class OrderStatusButton(discord.ui.Button["OrderView"]):
             else:
                 source_channel = interaction.guild.get_channel(source_channel_id)
 
+        if isinstance(source_channel, (discord.TextChannel, discord.Thread)):
+            try:
+                await source_channel.edit(name="done-pls-vouch")
+            except discord.HTTPException:
+                logger.exception(
+                    "Could not rename completed order source channel %s",
+                    source_channel_id,
+                )
+                await interaction.followup.send(
+                    "The order is complete, but I could not rename the channel "
+                    "to `done-pls-vouch`. Check the bot's channel permissions.",
+                    ephemeral=True,
+                )
+
+            try:
+                await source_channel.send(
+                    content=render_warranty_dm(),
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except discord.HTTPException:
+                logger.exception(
+                    "Could not send the warranty activated notice to source channel "
+                    "%s for order %s",
+                    source_channel_id,
+                    view.order_id,
+                )
+                await interaction.followup.send(
+                    "The order is complete, but I could not post the warranty "
+                    "activated notice in the channel where `/order` was used.",
+                    ephemeral=True,
+                )
+
         buyer_id = view.order.get("buyer_id")
         if buyer_id is None:
             buyer = (
@@ -929,17 +966,17 @@ class OrderView(discord.ui.View):
 @app_commands.command(name="order", description="Post an order to the configured channel")
 @app_commands.guild_only()
 @app_commands.describe(
+    buyer="The buyer for this order",
     item="The item being ordered",
     quantity="How many items were ordered",
     mop="The method of payment",
-    buyer="The buyer for this order; defaults to the ticket owner",
 )
 async def send_order(
     interaction: discord.Interaction,
+    buyer: discord.Member,
     item: app_commands.Range[str, 1, 100],
     quantity: app_commands.Range[int, 1],
     mop: app_commands.Range[str, 1, 100],
-    buyer: discord.Member | None = None,
 ) -> None:
     guild = interaction.guild
     if guild is None:
@@ -981,12 +1018,6 @@ async def send_order(
         if submitted_channel
         else "an unknown channel"
     )
-    if buyer is None:
-        buyer = (
-            find_ticket_owner(submitted_channel, interaction.user.id)
-            if isinstance(submitted_channel, discord.TextChannel)
-            else None
-        )
     await interaction.response.defer(ephemeral=True)
 
     order_id: int | None = None
@@ -1129,14 +1160,15 @@ async def post_queue(
         return
 
     queue_message = (
-        f"-# ~~                                           {hearts_emoji}                                          ~~\n"
-        "**𓎟𓎟𓎟𓎟𓎟  σrdᧉr quᧉuᧉ  𓎟𓎟𓎟𓎟𓎟**\n\n"
-        f"                   **(๑ᵔ⤙ᵔ๑)**    @usᧉr {buyer.mention}\n"
-        f"<:covwxdot:1578690594736177222> **꒰ ιtᧉm ꒱**       {order['item']}\n"
-        f"<:covwxdot:1578690594736177222>  **꒰ pαιd vια ꒱**       {order['mop']}\n"
-        f"<:covwxdot:1578690594736177222>  **꒰ stαtus ꒱**       {str(order['status']).title()}\n\n"
-        f"**𓎟𓎟𓎟  sᧉrvᧉd  by  :  {support_member.mention}  𓎟𓎟𓎟**\n"
-        f"-# ~~                                           {hearts_emoji}                                          ~~"
+        f"-# _ _             ~~                                           {hearts_emoji}                                          ~~\n"
+        "_ _            **𓎟𓎟𓎟𓎟𓎟  σrdᧉr quᧉuᧉ  𓎟𓎟𓎟𓎟𓎟**\n\n"
+        f"_ _                      {channel.mention}  **(๑ᵔ⤙ᵔ๑)** {buyer.mention}\n"
+        f"_ _         <:covwxdot:1578690594736177222> ** ꒰ ιtᧉm ꒱**       {order['item']}\n"
+        f"_ _         <:covwxdot:1578690594736177222>  **꒰ pαιd vια ꒱**       {order['mop']}\n"
+        "_ _         <:covwxdot:1578690594736177222>  **꒰ stαtus ꒱**       Noted\n"
+        "_ _\n"
+        f"_ _           **𓎟𓎟𓎟  sᧉrvᧉd  by  :  {support_member.mention}  𓎟𓎟𓎟**\n"
+        f"-# _ _             ~~                                               {hearts_emoji}                                          ~~"
     )
 
     await interaction.response.defer(ephemeral=True)

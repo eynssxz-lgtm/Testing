@@ -26,8 +26,7 @@ item, Philippine date and time, feedback, and proof image.
    announcements.
 5. In your server, run `/order-channel` and `/vouch-channel` to select the
    destinations. Submit orders with `/order` in the relevant ticket channel,
-   optionally using the `buyer` field to select the buyer; otherwise the ticket
-   owner is detected automatically. Then use `/queue` there to post its latest
+   and use the `buyer` field to select the buyer. Then use `/queue` there to post its latest
    order details (the ticket owner must have
    an explicit member view permission; support defaults to the command user, or
    can be selected with the `support` option). The server must have a custom emoji

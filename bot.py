@@ -153,6 +153,15 @@ class OrderDatabase:
                 )
                 """
             )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS giveaway_winners (
+                    giveaway_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    PRIMARY KEY (giveaway_id, user_id)
+                )
+                """
+            )
 
     def set_order_channel(self, guild_id: int, channel_id: int) -> None:
         with self.connect() as connection:
@@ -565,6 +574,24 @@ class OrderDatabase:
             ).fetchall()
         return [int(row["user_id"]) for row in rows]
 
+    def add_giveaway_winners(self, giveaway_id: int, user_ids: list[int]) -> None:
+        with self.connect() as connection:
+            connection.executemany(
+                """
+                INSERT OR IGNORE INTO giveaway_winners (giveaway_id, user_id)
+                VALUES (?, ?)
+                """,
+                [(giveaway_id, user_id) for user_id in user_ids],
+            )
+
+    def get_giveaway_winners(self, giveaway_id: int) -> list[int]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT user_id FROM giveaway_winners WHERE giveaway_id = ?",
+                (giveaway_id,),
+            ).fetchall()
+        return [int(row["user_id"]) for row in rows]
+
     def mark_giveaway_ended(self, giveaway_id: int) -> None:
         with self.connect() as connection:
             connection.execute(
@@ -576,6 +603,10 @@ class OrderDatabase:
         with self.connect() as connection:
             connection.execute(
                 "DELETE FROM giveaway_entries WHERE giveaway_id = ?",
+                (giveaway_id,),
+            )
+            connection.execute(
+                "DELETE FROM giveaway_winners WHERE giveaway_id = ?",
                 (giveaway_id,),
             )
             connection.execute(
@@ -2146,6 +2177,12 @@ async def reroll_giveaway(
             ephemeral=True,
         )
         return
+    if int(giveaway["ended"]) != 1:
+        await interaction.response.send_message(
+            "That giveaway has not ended yet.",
+            ephemeral=True,
+        )
+        return
 
     channel = guild.get_channel(int(giveaway["channel_id"]))
     if not isinstance(channel, (discord.TextChannel, discord.Thread)):
@@ -2164,28 +2201,22 @@ async def reroll_giveaway(
         )
         return
 
-    role_ids = json.loads(giveaway["requirement_role_ids"] or "[]")
-    eligible_ids: list[int] = []
-    for user_id in database.get_giveaway_entries(int(giveaway["id"])):
-        member = await get_giveaway_member(guild, user_id)
-        if member is None or member.bot:
-            continue
-        if role_ids and not all(
-            any(role.id == role_id for role in member.roles)
-            for role_id in role_ids
-        ):
-            continue
-        eligible_ids.append(user_id)
-
-    previous_winner_ids: set[int] = set()
+    previous_winner_ids = set(
+        database.get_giveaway_winners(int(giveaway["id"]))
+    )
     if message.embeds:
         description = message.embeds[0].description or ""
-        previous_winner_ids = {
+        previous_winner_ids.update(
             int(user_id)
             for user_id in re.findall(r"<@(\d+)>", description)
-        }
+        )
+    database.add_giveaway_winners(
+        int(giveaway["id"]),
+        list(previous_winner_ids),
+    )
     eligible_ids = [
-        user_id for user_id in eligible_ids
+        user_id
+        for user_id in database.get_giveaway_entries(int(giveaway["id"]))
         if user_id not in previous_winner_ids
     ]
 
@@ -2199,13 +2230,16 @@ async def reroll_giveaway(
         else []
     )
 
-    if reroll_winners:
-        winner_text = ", ".join(f"<@{user_id}>" for user_id in reroll_winners)
-        description = f"**Reroll Winner{'s' if len(reroll_winners) != 1 else ''}:** {winner_text}"
-        allowed_mentions = discord.AllowedMentions(users=True)
-    else:
-        description = "No eligible entries were available for reroll."
-        allowed_mentions = discord.AllowedMentions.none()
+    if not reroll_winners:
+        await interaction.response.send_message(
+            "No new eligible entries are available for reroll.",
+            ephemeral=True,
+        )
+        return
+
+    winner_text = ", ".join(f"<@{user_id}>" for user_id in reroll_winners)
+    description = f"**Reroll Winner{'s' if len(reroll_winners) != 1 else ''}:** {winner_text}"
+    allowed_mentions = discord.AllowedMentions(users=True)
 
     embed = discord.Embed(
         title=f"Giveaway rerolled: {giveaway['prize']}",
@@ -2233,6 +2267,17 @@ async def reroll_giveaway(
         logger.exception("Could not update reroll for giveaway %s", giveaway["id"])
         await interaction.response.send_message(
             "I could not update the giveaway message.",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        database.add_giveaway_winners(int(giveaway["id"]), reroll_winners)
+    except sqlite3.Error:
+        logger.exception("Could not save reroll winners for giveaway %s", giveaway["id"])
+        await interaction.response.send_message(
+            "The reroll was posted, but I could not save its winners. "
+            "Later rerolls may include previous winners.",
             ephemeral=True,
         )
         return
@@ -2284,19 +2329,6 @@ def resolve_giveaway_roles(
     return role_ids
 
 
-async def get_giveaway_member(
-    guild: discord.Guild,
-    user_id: int,
-) -> discord.Member | None:
-    member = guild.get_member(user_id)
-    if member is not None:
-        return member
-    try:
-        return await guild.fetch_member(user_id)
-    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-        return None
-
-
 def build_giveaway_embed(
     prize: str,
     host_id: int,
@@ -2344,6 +2376,12 @@ class GiveawayEnterButton(discord.ui.Button["GiveawayView"]):
         if not isinstance(interaction.user, discord.Member):
             await interaction.response.send_message(
                 "You must enter this giveaway from a server.",
+                ephemeral=True,
+            )
+            return
+        if interaction.user.bot:
+            await interaction.response.send_message(
+                "Bots cannot enter giveaways.",
                 ephemeral=True,
             )
             return
@@ -2453,18 +2491,7 @@ class OrderBot(commands.Bot):
             database.mark_giveaway_ended(giveaway_id)
             return
 
-        role_ids = json.loads(giveaway["requirement_role_ids"] or "[]")
-        eligible_ids: list[int] = []
-        for user_id in database.get_giveaway_entries(giveaway_id):
-            member = await get_giveaway_member(guild, user_id)
-            if member is None or member.bot:
-                continue
-            if role_ids and not all(
-                any(role.id == role_id for role in member.roles)
-                for role_id in role_ids
-            ):
-                continue
-            eligible_ids.append(user_id)
+        eligible_ids = database.get_giveaway_entries(giveaway_id)
 
         winner_count = int(giveaway["winner_count"])
         winners = (
@@ -2508,6 +2535,14 @@ class OrderBot(commands.Bot):
             )
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             logger.exception("Could not finish giveaway %s", giveaway_id)
+        else:
+            try:
+                database.add_giveaway_winners(giveaway_id, winners)
+            except sqlite3.Error:
+                logger.exception(
+                    "Could not save winners for giveaway %s",
+                    giveaway_id,
+                )
         finally:
             database.mark_giveaway_ended(giveaway_id)
 

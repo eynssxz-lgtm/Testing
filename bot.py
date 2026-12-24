@@ -624,6 +624,15 @@ def render_order(order: dict[str, Any]) -> str:
     supported_by = (
         f"<@{supported_by_id}>" if supported_by_id is not None else "unknown"
     )
+    status_labels = {
+        "processing": "Processing",
+        "complete": "Complete",
+        "cancelled": "Cancelled",
+    }
+    status = status_labels.get(
+        str(order.get("status", "processing")).lower(),
+        "Processing",
+    )
     submitted_channel_id = order.get("submitted_channel_id")
     channel = (
         f"<#{submitted_channel_id}>"
@@ -636,7 +645,7 @@ def render_order(order: dict[str, Any]) -> str:
         f"_ _                      {channel}  **(๑ᵔ⤙ᵔ๑)** {buyer}\n"
         f"_ _         <:covwxdot:1578690594736177222> ** ꒰ ιtᧉm ꒱**       {order['item']}\n"
         f"_ _         <:covwxdot:1578690594736177222>  **꒰ pαιd vια ꒱**       {order['mop']}\n"
-        "_ _         <:covwxdot:1578690594736177222>  **꒰ stαtus ꒱**       Noted\n"
+        f"_ _         <:covwxdot:1578690594736177222>  **꒰ stαtus ꒱**       {status}\n"
         "_ _\n"
         f"_ _           **𓎟𓎟𓎟  sᧉrvᧉd  by  :  {supported_by}  𓎟𓎟𓎟**\n"
         f"-# _ _             ~~                                               {HEARTS_EMOJI}                                          ~~"
@@ -830,7 +839,11 @@ class OrderStatusButton(discord.ui.Button["OrderView"]):
             database.update_status(view.order_id, self.status, interaction.user.id)
             view.order = order
             await interaction.response.edit_message(
-                content=render_order(order),
+                content=(
+                    render_completed_order(order)
+                    if self.status == "complete"
+                    else render_order(order)
+                ),
                 view=view,
             )
         except (discord.HTTPException, sqlite3.Error):
@@ -879,7 +892,11 @@ class OrderStatusButton(discord.ui.Button["OrderView"]):
 
             try:
                 await source_channel.send(
-                    content=render_warranty_dm(),
+                    content=(
+                        render_completed_order(order)
+                        + "\n"
+                        + render_warranty_policy()
+                    ),
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
             except discord.HTTPException:
@@ -894,64 +911,6 @@ class OrderStatusButton(discord.ui.Button["OrderView"]):
                     "activated notice in the channel where `/order` was used.",
                     ephemeral=True,
                 )
-
-        buyer_id = view.order.get("buyer_id")
-        if buyer_id is None:
-            buyer = (
-                find_ticket_owner(source_channel, interaction.user.id)
-                if isinstance(source_channel, discord.TextChannel)
-                else None
-            )
-            buyer_id = buyer.id if buyer is not None else None
-        if buyer_id is None:
-            logger.warning(
-                "Could not identify buyer for completed order %s",
-                view.order_id,
-            )
-            await interaction.followup.send(
-                "The order is complete, but I could not identify its buyer to send "
-                "the warranty DM.",
-                ephemeral=True,
-            )
-            return
-
-        try:
-            buyer_user = (
-                interaction.client.get_user(buyer_id)
-                or await interaction.client.fetch_user(buyer_id)
-            )
-        except discord.HTTPException:
-            logger.exception(
-                "Could not find buyer %s for warranty DMs on order %s",
-                buyer_id,
-                view.order_id,
-            )
-            await interaction.followup.send(
-                "The order is complete, but I could not find the buyer to send "
-                "the warranty DMs.",
-                ephemeral=True,
-            )
-            return
-
-        try:
-            guild_id = interaction.guild.id if interaction.guild is not None else 0
-            interaction.client.add_view(WarrantyDmView(guild_id))
-            await buyer_user.send(
-                view=WarrantyDmView(guild_id),
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-        except discord.HTTPException:
-            logger.exception(
-                "Could not send warranty DM to buyer %s for order %s",
-                buyer_id,
-                view.order_id,
-            )
-            await interaction.followup.send(
-                "The order is complete, but I could not DM the buyer. "
-                "They may have DMs disabled.",
-                ephemeral=True,
-            )
-
 
 class OrderView(discord.ui.View):
     def __init__(self, order_id: int, order: dict[str, Any]) -> None:
@@ -1479,17 +1438,20 @@ class VouchConfirmationView(discord.ui.LayoutView):
             )
 
         try:
+            guild_id = self.channel.guild.id
+            warranty_view = WarrantyDmView(guild_id)
+            interaction.client.add_view(warranty_view)
             await self.buyer.send(
-                content=render_warranty_policy(),
+                view=warranty_view,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         except discord.HTTPException:
             logger.exception(
-                "Could not send warranty policy DM to buyer %s after vouch",
+                "Could not send warranty activation DM to buyer %s after vouch",
                 self.buyer.id,
             )
             await interaction.followup.send(
-                "The vouch was posted, but I could not DM you the warranty policy.",
+                "The vouch was posted, but I could not DM you the warranty activation.",
                 ephemeral=True,
             )
 
@@ -1719,11 +1681,11 @@ def build_void_announcement(
         + "<:dolcevita:1570241920809050204>"
     )
     return (
-        f"**( <:sweet_roll:1561070919634522193> )**  {user.mention}, "
-        "y__σur wαrrαnt__y hαs bᧉᧉn  **`vσιdᧉd`**.\n"
+        f"**( <:sweet_roll:1561070919634522193> )** {user.mention}, y__σur wαrrαnt__y\n"
+        "_    _ hαs    bᧉᧉn     **`vσιdᧉd`**.\n"
         "~~                                                                           ~~\n"
         f"{decoration}\n"
-        f"**꒰ usᧉr ꒱**       {user.mention}  ♡  {user.id}\n"
+        f"**꒰ usᧉr ꒱**       {user.mention}  ♡ \n"
         f"**꒰ ιtᧉm purchαsᧉd ꒱**       {item}\n"
         f"**꒰ rᧉαsσn ꒱**       {reason}\n"
         f"{decoration}\n"

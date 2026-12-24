@@ -26,11 +26,9 @@ item, Philippine date and time, feedback, and proof image.
    announcements.
 5. In your server, run `/order-channel` and `/vouch-channel` to select the
    destinations. Submit orders with `/order` in the relevant ticket channel,
-   and use the `buyer` field to select the buyer. Then use `/queue` there to post its latest
-   order details (the ticket owner must have
-   an explicit member view permission; support defaults to the command user, or
-   can be selected with the `support` option). The server must have a custom emoji
-   named `hearts7` for the queue decoration. Use `/vouch` with the item,
+   and use the `buyer` field to select the buyer. Then use `/queue` there to post
+   the ticket-specific details of its latest order, with you listed as support.
+   Use `/vouch` with the item,
    feedback, and an image attachment to preview a vouch as the buyer who ran
    the command, then confirm
    sending it or cancel. Use `/say` with a message to post it as the bot in the

@@ -420,7 +420,7 @@ class OrderDatabase:
         with self.connect() as connection:
             return connection.execute(
                 """
-                SELECT id, status, item, quantity, mop
+                SELECT id, status, buyer_id, item, quantity, mop
                 FROM orders
                 WHERE guild_id = ?
                   AND submitted_channel_id = ?
@@ -1091,15 +1091,6 @@ async def post_queue(interaction: discord.Interaction) -> None:
         )
         return
 
-    buyer = find_ticket_owner(ticket_channel, support_member.id)
-    if buyer is None:
-        await interaction.response.send_message(
-            "I could not uniquely identify the ticket owner. Make sure only the "
-            "owner has an explicit member permission to view this ticket.",
-            ephemeral=True,
-        )
-        return
-
     try:
         order = database.get_latest_order_for_channel(guild.id, channel.id)
     except sqlite3.Error:
@@ -1116,6 +1107,20 @@ async def post_queue(interaction: discord.Interaction) -> None:
             ephemeral=True,
         )
         return
+
+    buyer_id = order["buyer_id"]
+    if buyer_id is None:
+        buyer = find_ticket_owner(ticket_channel, support_member.id)
+        if buyer is None:
+            await interaction.response.send_message(
+                "This order has no saved buyer, and I could not uniquely identify "
+                "the ticket owner.",
+                ephemeral=True,
+            )
+            return
+        buyer_mention = buyer.mention
+    else:
+        buyer_mention = f"<@{int(buyer_id)}>"
 
     permissions = channel.permissions_for(guild.me) if guild.me else None
     can_send = (
@@ -1135,7 +1140,7 @@ async def post_queue(interaction: discord.Interaction) -> None:
     queue_message = (
         f"-# ~~                                           {HEARTS_EMOJI}                                          ~~\n"
         "**𓎟𓎟𓎟𓎟𓎟  tιckᧉt σrdᧉr dᧉtαιls  𓎟𓎟𓎟𓎟𓎟**\n\n"
-        f"{channel.mention}    **(๑ᵔ⤙ᵔ๑)**    {buyer.mention}\n"
+        f"{channel.mention}    **(๑ᵔ⤙ᵔ๑)**    {buyer_mention}\n"
         "<:covwxdot:1578690594736177222>  "
         f"**꒰ ιtᧉm ꒱**       {order['item']}\n"
         "<:covwxdot:1578690594736177222>  "

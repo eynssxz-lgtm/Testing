@@ -890,16 +890,16 @@ class OrderStatusButton(discord.ui.Button["OrderView"]):
 
             try:
                 await source_channel.send(
-                    content=(
-                        render_completed_order(order)
-                        + "\n"
-                        + render_warranty_policy()
-                    ),
+                    content=render_completed_order(order),
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+                await source_channel.send(
+                    content=render_warranty_policy(),
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
             except discord.HTTPException:
                 logger.exception(
-                    "Could not send the warranty activated notice to source channel "
+                    "Could not send the completion or warranty notice to source channel "
                     "%s for order %s",
                     source_channel_id,
                     view.order_id,

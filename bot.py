@@ -1057,13 +1057,7 @@ async def send_order(
 
 @app_commands.command(name="queue", description="Post this ticket's order details")
 @app_commands.guild_only()
-@app_commands.describe(
-    support="The support member handling this ticket; defaults to you",
-)
-async def post_queue(
-    interaction: discord.Interaction,
-    support: discord.Member | None = None,
-) -> None:
+async def post_queue(interaction: discord.Interaction) -> None:
     guild = interaction.guild
     channel = interaction.channel
     if guild is None:
@@ -1089,19 +1083,10 @@ async def post_queue(
         )
         return
 
-    support_member = support or interaction.user
+    support_member = interaction.user
     if not isinstance(support_member, discord.Member):
         await interaction.response.send_message(
             "I could not identify the support member.",
-            ephemeral=True,
-        )
-        return
-
-    hearts_emoji = discord.utils.get(guild.emojis, name="hearts7")
-    if hearts_emoji is None:
-        await interaction.response.send_message(
-            "This server needs a custom emoji named `hearts7` "
-            "before I can post the queue template.",
             ephemeral=True,
         )
         return
@@ -1148,15 +1133,19 @@ async def post_queue(
         return
 
     queue_message = (
-        f"-# _ _             ~~                                           {hearts_emoji}                                          ~~\n"
-        "_ _            **𓎟𓎟𓎟𓎟𓎟  σrdᧉr quᧉuᧉ  𓎟𓎟𓎟𓎟𓎟**\n\n"
-        f"_ _                      {channel.mention}  **(๑ᵔ⤙ᵔ๑)** {buyer.mention}\n"
-        f"_ _         <:covwxdot:1578690594736177222> ** ꒰ ιtᧉm ꒱**       {order['item']}\n"
-        f"_ _         <:covwxdot:1578690594736177222>  **꒰ pαιd vια ꒱**       {order['mop']}\n"
-        "_ _         <:covwxdot:1578690594736177222>  **꒰ stαtus ꒱**       Noted\n"
-        "_ _\n"
-        f"_ _           **𓎟𓎟𓎟  sᧉrvᧉd  by  :  {support_member.mention}  𓎟𓎟𓎟**\n"
-        f"-# _ _             ~~                                               {hearts_emoji}                                          ~~"
+        f"-# ~~                                           {HEARTS_EMOJI}                                          ~~\n"
+        "**𓎟𓎟𓎟𓎟𓎟  tιckᧉt σrdᧉr dᧉtαιls  𓎟𓎟𓎟𓎟𓎟**\n\n"
+        f"{channel.mention}    **(๑ᵔ⤙ᵔ๑)**    {buyer.mention}\n"
+        "<:covwxdot:1578690594736177222>  "
+        f"**꒰ ιtᧉm ꒱**       {order['item']}\n"
+        "<:covwxdot:1578690594736177222>  "
+        f"**꒰ quαntιty ꒱**       {order['quantity']}\n"
+        "<:covwxdot:1578690594736177222>  "
+        f"**꒰ pαιd vια ꒱**       {order['mop']}\n"
+        "<:covwxdot:1578690594736177222>  "
+        "**꒰ stαtus ꒱**       Processing\n\n"
+        f"**𓎟𓎟𓎟  hαndlᧉd  by  :  {support_member.mention}  𓎟𓎟𓎟**\n"
+        f"-# ~~                                           {HEARTS_EMOJI}                                          ~~"
     )
 
     await interaction.response.defer(ephemeral=True)

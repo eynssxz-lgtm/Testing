@@ -640,15 +640,17 @@ def render_order(order: dict[str, Any]) -> str:
         else order["submitted_channel_name"]
     )
     return (
-        f"-# _ _             ~~                                           {HEARTS_EMOJI}                                          ~~\n"
-        "_ _            **𓎟𓎟𓎟𓎟𓎟  σrdᧉr quᧉuᧉ  𓎟𓎟𓎟𓎟𓎟**\n\n"
-        f"_ _                      {channel}  **(๑ᵔ⤙ᵔ๑)** {buyer}\n"
-        f"_ _         <:covwxdot:1578690594736177222> ** ꒰ ιtᧉm ꒱**       {order['item']}\n"
-        f"_ _         <:covwxdot:1578690594736177222>  **꒰ pαιd vια ꒱**       {order['mop']}\n"
-        f"_ _         <:covwxdot:1578690594736177222>  **꒰ stαtus ꒱**       {status}\n"
-        "_ _\n"
-        f"_ _           **𓎟𓎟𓎟  sᧉrvᧉd  by  :  {supported_by}  𓎟𓎟𓎟**\n"
-        f"-# _ _             ~~                                               {HEARTS_EMOJI}                                          ~~"
+        f"-# ~~                                           {HEARTS_EMOJI}                                          ~~\n"
+        "**𓎟𓎟𓎟𓎟𓎟  σrdᧉr quᧉuᧉ  𓎟𓎟𓎟𓎟𓎟**\n\n"
+        f"{channel}    **(๑ᵔ⤙ᵔ๑)**    {buyer}\n"
+        "<:covwxdot:1578690594736177222>  "
+        f"**꒰ ιtᧉm ꒱**       {order['item']}\n"
+        "<:covwxdot:1578690594736177222>  "
+        f"**꒰ pαιd vια ꒱**       {order['mop']}\n"
+        "<:covwxdot:1578690594736177222>  "
+        f"**꒰ stαtus ꒱**       {status}\n\n"
+        f"**𓎟𓎟𓎟  sᧉrvᧉd  by  :  {supported_by}  𓎟𓎟𓎟**\n"
+        f"-# ~~                                           {HEARTS_EMOJI}                                          ~~"
     )
 
 
@@ -839,11 +841,7 @@ class OrderStatusButton(discord.ui.Button["OrderView"]):
             database.update_status(view.order_id, self.status, interaction.user.id)
             view.order = order
             await interaction.response.edit_message(
-                content=(
-                    render_completed_order(order)
-                    if self.status == "complete"
-                    else render_order(order)
-                ),
+                content=render_order(order),
                 view=view,
             )
         except (discord.HTTPException, sqlite3.Error):
@@ -907,8 +905,8 @@ class OrderStatusButton(discord.ui.Button["OrderView"]):
                     view.order_id,
                 )
                 await interaction.followup.send(
-                    "The order is complete, but I could not post the warranty "
-                    "activated notice in the channel where `/order` was used.",
+                    "The order is complete, but I could not post the completion "
+                    "and warranty notice in the channel where `/order` was used.",
                     ephemeral=True,
                 )
 

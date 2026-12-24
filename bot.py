@@ -2167,7 +2167,7 @@ async def reroll_giveaway(
     role_ids = json.loads(giveaway["requirement_role_ids"] or "[]")
     eligible_ids: list[int] = []
     for user_id in database.get_giveaway_entries(int(giveaway["id"])):
-        member = guild.get_member(user_id)
+        member = await get_giveaway_member(guild, user_id)
         if member is None or member.bot:
             continue
         if role_ids and not all(
@@ -2282,6 +2282,19 @@ def resolve_giveaway_roles(
         if role_id and role_id not in role_ids:
             role_ids.append(role_id)
     return role_ids
+
+
+async def get_giveaway_member(
+    guild: discord.Guild,
+    user_id: int,
+) -> discord.Member | None:
+    member = guild.get_member(user_id)
+    if member is not None:
+        return member
+    try:
+        return await guild.fetch_member(user_id)
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+        return None
 
 
 def build_giveaway_embed(
@@ -2443,7 +2456,7 @@ class OrderBot(commands.Bot):
         role_ids = json.loads(giveaway["requirement_role_ids"] or "[]")
         eligible_ids: list[int] = []
         for user_id in database.get_giveaway_entries(giveaway_id):
-            member = guild.get_member(user_id)
+            member = await get_giveaway_member(guild, user_id)
             if member is None or member.bot:
                 continue
             if role_ids and not all(

@@ -25,6 +25,7 @@ logger = logging.getLogger("order-bot")
 DATABASE_PATH = Path(os.getenv("DATABASE_PATH", "data/orders.sqlite3"))
 ORDER_EMOJI = "<a:013Pink_Cupcake:1562794331364925453>"
 COMPLETE_EMOJI = "<a:038:1564587245464330270>"
+HEARTS_EMOJI = "<a:hearts7:1562814717481844808>"
 PH_TIMEZONE = ZoneInfo("Asia/Manila")
 
 
@@ -114,6 +115,8 @@ class OrderDatabase:
             }
             if "buyer_id" not in order_columns:
                 connection.execute("ALTER TABLE orders ADD COLUMN buyer_id INTEGER")
+            if "supported_by_id" not in order_columns:
+                connection.execute("ALTER TABLE orders ADD COLUMN supported_by_id INTEGER")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS voided_orders (
@@ -331,6 +334,7 @@ class OrderDatabase:
         self,
         guild_id: int,
         buyer_id: int | None,
+        supported_by_id: int,
         item: str,
         quantity: int,
         mop: str,
@@ -341,14 +345,15 @@ class OrderDatabase:
             cursor = connection.execute(
                 """
                 INSERT INTO orders (
-                    guild_id, status, buyer_id, item, quantity, mop,
+                    guild_id, status, buyer_id, supported_by_id, item, quantity, mop,
                     submitted_channel_id, submitted_channel_name
                 )
-                VALUES (?, 'processing', ?, ?, ?, ?, ?, ?)
+                VALUES (?, 'processing', ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     guild_id,
                     buyer_id,
+                    supported_by_id,
                     item,
                     quantity,
                     mop,
@@ -369,19 +374,29 @@ class OrderDatabase:
         with self.connect() as connection:
             connection.execute("DELETE FROM orders WHERE id = ?", (order_id,))
 
-    def update_status(self, order_id: int, status: str) -> None:
+    def update_status(
+        self,
+        order_id: int,
+        status: str,
+        supported_by_id: int | None = None,
+    ) -> None:
         with self.connect() as connection:
             connection.execute(
                 "UPDATE orders SET status = ? WHERE id = ?",
                 (status, order_id),
             )
+            if supported_by_id is not None:
+                connection.execute(
+                    "UPDATE orders SET supported_by_id = ? WHERE id = ?",
+                    (supported_by_id, order_id),
+                )
 
     def get_orders_with_messages(self) -> list[sqlite3.Row]:
         with self.connect() as connection:
             rows = connection.execute(
                 """
-                SELECT id, guild_id, message_id, status, buyer_id, item, quantity,
-                       mop, submitted_channel_id, submitted_channel_name
+                SELECT id, guild_id, message_id, status, buyer_id, supported_by_id,
+                       item, quantity, mop, submitted_channel_id, submitted_channel_name
                 FROM orders
                 WHERE message_id IS NOT NULL
                 """
@@ -584,31 +599,42 @@ class OrderDatabase:
                 (giveaway_id,),
             ).fetchone()
 
+    def get_giveaway_by_message_id(
+        self,
+        guild_id: int,
+        message_id: int,
+    ) -> sqlite3.Row | None:
+        with self.connect() as connection:
+            return connection.execute(
+                """
+                SELECT * FROM giveaways
+                WHERE guild_id = ? AND message_id = ?
+                """,
+                (guild_id, message_id),
+            ).fetchone()
+
 
 database = OrderDatabase(DATABASE_PATH)
 
 
 def render_order(order: dict[str, Any]) -> str:
-    if str(order["status"]).lower() == "complete":
-        return render_completed_order(order)
-
-    submitted_channel_id = order.get("submitted_channel_id")
-    submitted_in = (
-        f"<#{submitted_channel_id}>"
-        if submitted_channel_id is not None
-        else order["submitted_channel_name"]
+    buyer_id = order.get("buyer_id")
+    buyer = f"<@{buyer_id}>" if buyer_id is not None else "unknown"
+    supported_by_id = order.get("supported_by_id")
+    supported_by = (
+        f"<@{supported_by_id}>" if supported_by_id is not None else "unknown"
     )
+    status = str(order["status"]).title()
     return (
-        f"୨୧﹒ @ **order** ﹒{ORDER_EMOJI}\n"
-        " ࣪ ˖ 𓂃 has been update! ଘ(੭ˊᵕˋ)੭\n"
-        " ㅤ     ㅤㅤ\n"
-        f"  {COMPLETE_EMOJI} ﹒ (๑•ᴗ•๑) we completed your order! "
-        f"**{order['status']}**\n"
-        " ㅤㅤㅤ      \n"
-        f"  ☆̲﹒ Item : {order['item']}\n"
-        f"  ☆̲ ﹒quantity  : {order['quantity']}\n"
-        f"  ☆̲ ﹒ mop : {order['mop']}\n"
-        f"  ☆̲ ﹒ submitted in : {submitted_in}"
+        f"-# _ _             ~~                                           {HEARTS_EMOJI}                                          ~~\n"
+        "**𓎟𓎟𓎟𓎟𓎟  σrdᧉr quᧉuᧉ  𓎟𓎟𓎟𓎟𓎟**\n\n"
+        f"_ _                          **(๑ᵔ⤙ᵔ๑)**    @usᧉr {buyer}\n"
+        f"_ _         <:covwxdot:1578690594736177222> ** ꒰ ιtᧉm ꒱**       {order['item']}\n"
+        f"_ _         <:covwxdot:1578690594736177222>  **꒰ pαιd vια ꒱**       {order['mop']}\n"
+        f"_ _         <:covwxdot:1578690594736177222>  **꒰ stαtus ꒱**       {status}\n"
+        "_ _\n"
+        f"_ _           **𓎟𓎟𓎟  sᧉrvᧉd  by  :  {supported_by}  𓎟𓎟𓎟**\n"
+        f"-# _ _             ~~                                           {HEARTS_EMOJI}                                          ~~"
     )
 
 
@@ -794,8 +820,9 @@ class OrderStatusButton(discord.ui.Button["OrderView"]):
         previous_status = view.order["status"]
         order = view.order.copy()
         order["status"] = self.status
+        order["supported_by_id"] = interaction.user.id
         try:
-            database.update_status(view.order_id, self.status)
+            database.update_status(view.order_id, self.status, interaction.user.id)
             view.order = order
             await interaction.response.edit_message(
                 content=render_order(order),
@@ -818,42 +845,21 @@ class OrderStatusButton(discord.ui.Button["OrderView"]):
         if self.status != "complete" or previous_status == "complete":
             return
 
-        channel = interaction.channel
-        if not isinstance(channel, discord.TextChannel):
-            logger.error(
-                "Could not post warranty policy for order %s: unexpected channel type",
-                view.order_id,
+        source_channel_id = view.order.get("submitted_channel_id")
+        source_channel = None
+        if interaction.guild is not None and source_channel_id is not None:
+            get_channel_or_thread = getattr(
+                interaction.guild,
+                "get_channel_or_thread",
+                None,
             )
-            await interaction.followup.send(
-                "The order is complete, but I could not post the warranty policy "
-                "in its order channel.",
-                ephemeral=True,
-            )
-            return
-        try:
-            await channel.send(
-                content=render_warranty_policy(),
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-        except discord.HTTPException:
-            logger.exception(
-                "Could not post warranty policy for order %s",
-                view.order_id,
-            )
-            await interaction.followup.send(
-                "The order is complete, but I could not post the warranty policy. "
-                "Check my channel permissions.",
-                ephemeral=True,
-            )
+            if get_channel_or_thread is not None:
+                source_channel = get_channel_or_thread(source_channel_id)
+            else:
+                source_channel = interaction.guild.get_channel(source_channel_id)
 
         buyer_id = view.order.get("buyer_id")
         if buyer_id is None:
-            source_channel_id = view.order.get("submitted_channel_id")
-            source_channel = (
-                interaction.guild.get_channel(source_channel_id)
-                if interaction.guild is not None and source_channel_id is not None
-                else None
-            )
             buyer = (
                 find_ticket_owner(source_channel, interaction.user.id)
                 if isinstance(source_channel, discord.TextChannel)
@@ -877,9 +883,24 @@ class OrderStatusButton(discord.ui.Button["OrderView"]):
                 interaction.client.get_user(buyer_id)
                 or await interaction.client.fetch_user(buyer_id)
             )
-            interaction.client.add_view(WarrantyDmView(channel.guild.id))
+        except discord.HTTPException:
+            logger.exception(
+                "Could not find buyer %s for warranty DMs on order %s",
+                buyer_id,
+                view.order_id,
+            )
+            await interaction.followup.send(
+                "The order is complete, but I could not find the buyer to send "
+                "the warranty DMs.",
+                ephemeral=True,
+            )
+            return
+
+        try:
+            guild_id = interaction.guild.id if interaction.guild is not None else 0
+            interaction.client.add_view(WarrantyDmView(guild_id))
             await buyer_user.send(
-                view=WarrantyDmView(channel.guild.id),
+                view=WarrantyDmView(guild_id),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         except discord.HTTPException:
@@ -911,12 +932,14 @@ class OrderView(discord.ui.View):
     item="The item being ordered",
     quantity="How many items were ordered",
     mop="The method of payment",
+    buyer="The buyer for this order; defaults to the ticket owner",
 )
 async def send_order(
     interaction: discord.Interaction,
     item: app_commands.Range[str, 1, 100],
     quantity: app_commands.Range[int, 1],
     mop: app_commands.Range[str, 1, 100],
+    buyer: discord.Member | None = None,
 ) -> None:
     guild = interaction.guild
     if guild is None:
@@ -958,11 +981,12 @@ async def send_order(
         if submitted_channel
         else "an unknown channel"
     )
-    buyer = (
-        find_ticket_owner(submitted_channel, interaction.user.id)
-        if isinstance(submitted_channel, discord.TextChannel)
-        else None
-    )
+    if buyer is None:
+        buyer = (
+            find_ticket_owner(submitted_channel, interaction.user.id)
+            if isinstance(submitted_channel, discord.TextChannel)
+            else None
+        )
     await interaction.response.defer(ephemeral=True)
 
     order_id: int | None = None
@@ -970,6 +994,7 @@ async def send_order(
         order_id = database.create_order(
             guild.id,
             buyer.id if buyer is not None else None,
+            interaction.user.id,
             item,
             quantity,
             mop,
@@ -979,6 +1004,7 @@ async def send_order(
         order = {
             "status": "processing",
             "buyer_id": buyer.id if buyer is not None else None,
+            "supported_by_id": interaction.user.id,
             "item": item,
             "quantity": quantity,
             "mop": mop,
@@ -1420,6 +1446,21 @@ class VouchConfirmationView(discord.ui.LayoutView):
                 ephemeral=True,
             )
 
+        try:
+            await self.buyer.send(
+                content=render_warranty_policy(),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException:
+            logger.exception(
+                "Could not send warranty policy DM to buyer %s after vouch",
+                self.buyer.id,
+            )
+            await interaction.followup.send(
+                "The vouch was posted, but I could not DM you the warranty policy.",
+                ephemeral=True,
+            )
+
         await self.clear_voided_role_after_vouch(interaction)
         self.finished = True
         self.sending = False
@@ -1451,14 +1492,12 @@ class VouchConfirmationView(discord.ui.LayoutView):
 @app_commands.command(name="vouch", description="Post a customer vouch")
 @app_commands.guild_only()
 @app_commands.describe(
-    buyer="The ticket owner who bought the item",
     item="The item purchased",
     feedback="The customer's feedback",
     proof="An image showing the vouch or proof",
 )
 async def send_vouch(
     interaction: discord.Interaction,
-    buyer: discord.Member,
     item: app_commands.Range[str, 1, 100],
     feedback: app_commands.Range[str, 1, 500],
     proof: discord.Attachment,
@@ -1470,6 +1509,13 @@ async def send_vouch(
             ephemeral=True,
         )
         return
+    if not isinstance(interaction.user, discord.Member):
+        await interaction.response.send_message(
+            "I could not identify the member who ran `/vouch`.",
+            ephemeral=True,
+        )
+        return
+    buyer = interaction.user
 
     if not proof.content_type or not proof.content_type.startswith("image/"):
         await interaction.response.send_message(
@@ -1570,210 +1616,22 @@ async def set_vouch_channel(
     )
 
 
-@app_commands.command(
-    name="voided",
-    description="Configure the voided role or apply it for a completed order",
+void_group = app_commands.Group(
+    name="void",
+    description="Send void announcements",
 )
-@app_commands.default_permissions(manage_roles=True)
-@app_commands.guild_only()
-@app_commands.describe(
-    role="The role to use for voided users; omit to clear the setting",
-    channel="The channel containing the completed order",
-)
-async def set_voided_role(
-    interaction: discord.Interaction,
-    role: discord.Role | None = None,
-    channel: discord.TextChannel | None = None,
-) -> None:
-    guild = interaction.guild
-    if guild is None:
-        await interaction.response.send_message(
-            "This command can only be used in a server.",
-            ephemeral=True,
-        )
-        return
-    if not interaction.permissions.manage_roles:
-        await interaction.response.send_message(
-            "You need Manage Roles permission to use `/voided`.",
-            ephemeral=True,
-        )
-        return
-
-    if role is not None and channel is not None:
-        await interaction.response.send_message(
-            "Provide either a role to configure or a channel to process, not both.",
-            ephemeral=True,
-        )
-        return
-    if channel is not None:
-        await apply_voided_role_for_channel(interaction, channel)
-        return
-
-    if role is None:
-        database.set_voided_role(guild.id, None)
-        await interaction.response.send_message(
-            "The voided role setting has been cleared.",
-            ephemeral=True,
-        )
-        return
-
-    if role.is_default():
-        await interaction.response.send_message(
-            "The @everyone role cannot be used as the voided role.",
-            ephemeral=True,
-        )
-        return
-    if role.managed:
-        await interaction.response.send_message(
-            "Managed integration roles cannot be used as the voided role.",
-            ephemeral=True,
-        )
-        return
-    if guild.me is None or role.position >= guild.me.top_role.position:
-        await interaction.response.send_message(
-            "I need a role higher than the voided role to manage it.",
-            ephemeral=True,
-        )
-        return
-
-    database.set_voided_role(guild.id, role.id)
-    await interaction.response.send_message(
-        f"The voided role is now {role.mention}.",
-        ephemeral=True,
-    )
 
 
-async def apply_voided_role_for_channel(
-    interaction: discord.Interaction,
-    channel: discord.TextChannel,
-) -> None:
-    guild = interaction.guild
-    if guild is None:
-        await interaction.response.send_message(
-            "This command can only be used in a server.",
-            ephemeral=True,
-        )
-        return
-    if not interaction.permissions.manage_roles:
-        await interaction.response.send_message(
-            "You need Manage Roles permission to use `/voided`.",
-            ephemeral=True,
-        )
-        return
-
-    try:
-        role_id = database.get_voided_role(guild.id)
-        order = database.get_latest_order_for_channel(guild.id, channel.id)
-    except sqlite3.Error:
-        logger.exception("Could not retrieve void settings for guild %s", guild.id)
-        await interaction.response.send_message(
-            "I could not retrieve the void settings or ticket order. Please try again.",
-            ephemeral=True,
-        )
-        return
-
-    if role_id is None:
-        await interaction.response.send_message(
-            "No voided role is configured. Run `/voided role:<role>` first.",
-            ephemeral=True,
-        )
-        return
-
-    role = guild.get_role(role_id)
-    if role is None:
-        await interaction.response.send_message(
-            "The configured voided role no longer exists. Set it again with `/voided`.",
-            ephemeral=True,
-        )
-        return
-    if role.is_default() or role.managed:
-        await interaction.response.send_message(
-            "The configured voided role cannot be assigned. Set it again with `/voided`.",
-            ephemeral=True,
-        )
-        return
-    if (
-        guild.me is None
-        or not guild.me.guild_permissions.manage_roles
-        or role.position >= guild.me.top_role.position
-    ):
-        await interaction.response.send_message(
-            "I need Manage Roles permission and a role higher than the voided role.",
-            ephemeral=True,
-        )
-        return
-
-    if order is None:
-        await interaction.response.send_message(
-            "I could not find a posted order submitted in that channel.",
-            ephemeral=True,
-        )
-        return
-    if order["status"] != "complete":
-        await interaction.response.send_message(
-            "The latest order in that channel is not complete yet.",
-            ephemeral=True,
-        )
-        return
-
-    buyer = find_ticket_owner(channel, interaction.user.id)
-    if buyer is None:
-        await interaction.response.send_message(
-            "I could not uniquely identify the channel owner. Make sure only the "
-            "owner has an explicit member permission to view this channel.",
-            ephemeral=True,
-        )
-        return
-
-    await interaction.response.defer(ephemeral=True)
-    try:
-        database.set_voided_order(
-            guild.id,
-            int(order["id"]),
-            buyer.id,
-            role.id,
-        )
-        if role not in buyer.roles:
-            await buyer.add_roles(
-                role,
-                reason=f"Completed order {int(order['id'])} is awaiting a vouch",
-            )
-    except sqlite3.Error:
-        logger.exception("Could not record completed order %s for voiding", order["id"])
-        await interaction.followup.send(
-            "I could not record the completed order. No role change was made.",
-            ephemeral=True,
-        )
-        return
-    except discord.HTTPException:
-        logger.exception("Could not assign the voided role to member %s", buyer.id)
-        try:
-            database.delete_voided_order(int(order["id"]))
-        except sqlite3.Error:
-            logger.exception(
-                "Could not remove pending void record for order %s",
-                order["id"],
-            )
-        await interaction.followup.send(
-            "I could not assign the voided role. Check my role permissions and try again.",
-            ephemeral=True,
-        )
-        return
-
-    await interaction.followup.send(
-        f"{buyer.mention} received {role.mention}. It will be removed after a vouch "
-        "for this order is posted.",
-        ephemeral=True,
-    )
-
-
-@app_commands.command(
-    name="voided-channel",
+@void_group.command(
+    name="channel",
     description="Set the destination for void announcements",
 )
 @app_commands.default_permissions(manage_guild=True)
 @app_commands.guild_only()
-async def set_voided_channel(
+@app_commands.describe(
+    channel="The channel where void announcements will be posted",
+)
+async def set_void_channel(
     interaction: discord.Interaction,
     channel: discord.TextChannel,
 ) -> None:
@@ -1786,7 +1644,7 @@ async def set_voided_channel(
         return
     if not interaction.permissions.manage_guild:
         await interaction.response.send_message(
-            "You need Manage Server permission to configure the voided channel.",
+            "You need Manage Server permission to configure the void channel.",
             ephemeral=True,
         )
         return
@@ -1806,9 +1664,9 @@ async def set_voided_channel(
     try:
         database.set_voided_channel(guild.id, channel.id)
     except sqlite3.Error:
-        logger.exception("Could not save voided channel for guild %s", guild.id)
+        logger.exception("Could not save void channel for guild %s", guild.id)
         await interaction.response.send_message(
-            "I could not save the voided channel. Please try again.",
+            "I could not save the void channel. Please try again.",
             ephemeral=True,
         )
         return
@@ -1817,12 +1675,6 @@ async def set_voided_channel(
         f"Void announcements will be sent in {channel.mention}.",
         ephemeral=True,
     )
-
-
-void_group = app_commands.Group(
-    name="void",
-    description="Send void announcements",
-)
 
 
 def build_void_announcement(
@@ -1854,12 +1706,14 @@ def build_void_announcement(
 @app_commands.default_permissions(manage_roles=True)
 @app_commands.guild_only()
 @app_commands.describe(
-    user="The user with a pending completed order",
+    user="The user whose warranty was voided",
+    item="The purchased item",
     reason="Why the warranty was voided",
 )
 async def send_void_announcement(
     interaction: discord.Interaction,
     user: discord.Member,
+    item: app_commands.Range[str, 1, 100],
     reason: app_commands.Range[str, 1, 500],
 ) -> None:
     guild = interaction.guild
@@ -1884,19 +1738,18 @@ async def send_void_announcement(
 
     try:
         channel_id = database.get_voided_channel(guild.id)
-        order = database.get_latest_pending_void_order(guild.id, user.id)
     except sqlite3.Error:
-        logger.exception("Could not retrieve void announcement details for guild %s", guild.id)
+        logger.exception("Could not retrieve void channel for guild %s", guild.id)
         await interaction.response.send_message(
-            "I could not retrieve the void announcement details. Please try again.",
+            "I could not retrieve the void channel. Please try again.",
             ephemeral=True,
         )
         return
 
     if channel_id is None:
         await interaction.response.send_message(
-            "No voided channel is configured. Run "
-            "`/voided-channel channel:<channel>` first.",
+            "No void channel is configured. Run "
+            "`/void channel channel:<channel>` first.",
             ephemeral=True,
         )
         return
@@ -1904,8 +1757,8 @@ async def send_void_announcement(
     channel = guild.get_channel(channel_id)
     if not isinstance(channel, discord.TextChannel):
         await interaction.response.send_message(
-            "The configured voided channel is unavailable. Set it again with "
-            "`/voided-channel`.",
+            "The configured void channel is unavailable. Set it again with "
+            "`/void channel`.",
             ephemeral=True,
         )
         return
@@ -1921,15 +1774,7 @@ async def send_void_announcement(
         )
         return
 
-    if order is None:
-        await interaction.response.send_message(
-            "That user has no pending completed order. Run `/voided channel:<channel>` "
-            "for their completed order first.",
-            ephemeral=True,
-        )
-        return
-
-    announcement = build_void_announcement(user, str(order["item"]), reason)
+    announcement = build_void_announcement(user, item, reason)
 
     await interaction.response.defer(ephemeral=True)
     try:
@@ -2256,6 +2101,156 @@ async def start_giveaway(
     )
 
 
+@giveaway_group.command(
+    name="reroll",
+    description="Reroll winners for an ended giveaway",
+)
+@app_commands.default_permissions(manage_messages=True)
+@app_commands.guild_only()
+@app_commands.describe(
+    message_id="The message ID of the giveaway",
+    winners="Number of winners to reroll",
+)
+async def reroll_giveaway(
+    interaction: discord.Interaction,
+    message_id: app_commands.Range[str, 1, 100],
+    winners: app_commands.Range[int, 1, 20],
+) -> None:
+    guild = interaction.guild
+    if guild is None:
+        await interaction.response.send_message(
+            "This command can only be used in a server.",
+            ephemeral=True,
+        )
+        return
+    if not interaction.permissions.manage_messages:
+        await interaction.response.send_message(
+            "You need Manage Messages permission to reroll a giveaway.",
+            ephemeral=True,
+        )
+        return
+
+    if not message_id.strip().isdigit():
+        await interaction.response.send_message(
+            "Message ID must contain only digits.",
+            ephemeral=True,
+        )
+        return
+
+    giveaway_id = int(message_id)
+    try:
+        giveaway = database.get_giveaway_by_message_id(guild.id, giveaway_id)
+    except sqlite3.Error:
+        logger.exception("Could not retrieve giveaway message %s", giveaway_id)
+        await interaction.response.send_message(
+            "I could not retrieve that giveaway. Please try again.",
+            ephemeral=True,
+        )
+        return
+
+    if giveaway is None:
+        await interaction.response.send_message(
+            "No giveaway was found for that message ID.",
+            ephemeral=True,
+        )
+        return
+
+    channel = guild.get_channel(int(giveaway["channel_id"]))
+    if not isinstance(channel, (discord.TextChannel, discord.Thread)):
+        await interaction.response.send_message(
+            "The giveaway channel is unavailable.",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        message = await channel.fetch_message(giveaway_id)
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+        await interaction.response.send_message(
+            "I could not find that giveaway message.",
+            ephemeral=True,
+        )
+        return
+
+    role_ids = json.loads(giveaway["requirement_role_ids"] or "[]")
+    eligible_ids: list[int] = []
+    for user_id in database.get_giveaway_entries(int(giveaway["id"])):
+        member = guild.get_member(user_id)
+        if member is None or member.bot:
+            continue
+        if role_ids and not all(
+            any(role.id == role_id for role in member.roles)
+            for role_id in role_ids
+        ):
+            continue
+        eligible_ids.append(user_id)
+
+    previous_winner_ids: set[int] = set()
+    if message.embeds:
+        description = message.embeds[0].description or ""
+        previous_winner_ids = {
+            int(user_id)
+            for user_id in re.findall(r"<@(\d+)>", description)
+        }
+    eligible_ids = [
+        user_id for user_id in eligible_ids
+        if user_id not in previous_winner_ids
+    ]
+
+    reroll_count = int(winners)
+    reroll_winners = (
+        random.SystemRandom().sample(
+            eligible_ids,
+            min(reroll_count, len(eligible_ids)),
+        )
+        if eligible_ids
+        else []
+    )
+
+    if reroll_winners:
+        winner_text = ", ".join(f"<@{user_id}>" for user_id in reroll_winners)
+        description = f"**Reroll Winner{'s' if len(reroll_winners) != 1 else ''}:** {winner_text}"
+        allowed_mentions = discord.AllowedMentions(users=True)
+    else:
+        description = "No eligible entries were available for reroll."
+        allowed_mentions = discord.AllowedMentions.none()
+
+    embed = discord.Embed(
+        title=f"Giveaway rerolled: {giveaway['prize']}",
+        description=description,
+    )
+    embed.add_field(
+        name="Host",
+        value=f"<@{int(giveaway['host_id'])}>",
+        inline=True,
+    )
+    embed.add_field(
+        name="Reroll winners",
+        value=str(reroll_count),
+        inline=True,
+    )
+    if giveaway["image_url"]:
+        embed.set_image(url=giveaway["image_url"])
+
+    try:
+        await message.edit(
+            embed=embed,
+            allowed_mentions=allowed_mentions,
+        )
+    except (discord.Forbidden, discord.HTTPException):
+        logger.exception("Could not update reroll for giveaway %s", giveaway["id"])
+        await interaction.response.send_message(
+            "I could not update the giveaway message.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.send_message(
+        f"Rerolled {len(reroll_winners)} winner(s) for the giveaway.",
+        ephemeral=True,
+    )
+
+
 def parse_giveaway_duration(value: str) -> timedelta | None:
     compact = value.strip().lower().replace(" ", "")
     if not compact:
@@ -2304,6 +2299,7 @@ def build_giveaway_embed(
     winner_count: int,
     role_ids: list[int],
     image_url: str | None = None,
+    entry_count: int = 0,
 ) -> discord.Embed:
     requirements = (
         ", ".join(f"<@&{role_id}>" for role_id in role_ids)
@@ -2311,15 +2307,16 @@ def build_giveaway_embed(
         else "None"
     )
     embed = discord.Embed(
-        title=f"Giveaway: {prize}",
         description=(
-            f"React or press **Enter Giveaway** to participate.\n\n"
-            f"**Host:** <@{host_id}>\n"
-            f"**Winners:** {winner_count}\n"
-            f"**Ends:** <t:{end_timestamp}:R> (<t:{end_timestamp}:F>)\n"
-            f"**Requirements:** {requirements}"
+            f"Ი⑅𐑼        **Gιveαway:** {prize}\n\n"
+            "Reαct or press Enter **Gιveαwαy** to pαrtιcιpαte.\n\n"
+            f"<:0cpink_bow:1562803659190829126> —  Host : <@{host_id}>\n"
+            f"<:0cpink_bow:1562803659190829126> —  Wιnners : {winner_count}\n"
+            f"<:0cpink_bow:1562803659190829126> —  Ends : "
+            f"<t:{end_timestamp}:R> (<t:{end_timestamp}:F>)\n"
+            f"<:0cpink_bow:1562803659190829126> —  Requιrements : {requirements}\n"
+            f"<:0cpink_bow:1562803659190829126> —  Entries : {entry_count}"
         ),
-        color=discord.Color.blurple(),
     )
     if image_url:
         embed.set_image(url=image_url)
@@ -2330,8 +2327,8 @@ class GiveawayEnterButton(discord.ui.Button["GiveawayView"]):
     def __init__(self, giveaway_id: int) -> None:
         super().__init__(
             label="Enter Giveaway",
-            style=discord.ButtonStyle.primary,
-            emoji="🎉",
+            style=discord.ButtonStyle.secondary,
+            emoji="<:0cpink_bow:1562803659190829126>",
             custom_id=f"giveaway-enter:{giveaway_id}",
         )
 
@@ -2373,6 +2370,42 @@ class GiveawayEnterButton(discord.ui.Button["GiveawayView"]):
             int(giveaway["id"]),
             interaction.user.id,
         )
+        if interaction.message is None:
+            logger.error(
+                "Could not update participant count for giveaway %s: message unavailable",
+                giveaway["id"],
+            )
+            await interaction.response.send_message(
+                "Your entry was recorded, but I could not update the participant "
+                "count on the giveaway message.",
+                ephemeral=True,
+            )
+            return
+
+        try:
+            entry_count = len(database.get_giveaway_entries(int(giveaway["id"])))
+            updated_embed = build_giveaway_embed(
+                str(giveaway["prize"]),
+                int(giveaway["host_id"]),
+                int(giveaway["end_timestamp"]),
+                int(giveaway["winner_count"]),
+                role_ids,
+                giveaway["image_url"],
+                entry_count,
+            )
+            await interaction.message.edit(embed=updated_embed)
+        except (discord.HTTPException, sqlite3.Error):
+            logger.exception(
+                "Could not update participant count for giveaway %s",
+                giveaway["id"],
+            )
+            await interaction.response.send_message(
+                "Your entry was recorded, but I could not update the participant "
+                "count on the giveaway message.",
+                ephemeral=True,
+            )
+            return
+
         if entered:
             await interaction.response.send_message(
                 "You entered the giveaway!",
@@ -2447,7 +2480,6 @@ class OrderBot(commands.Bot):
         embed = discord.Embed(
             title=f"Giveaway ended: {prize}",
             description=description,
-            color=discord.Color.green(),
         )
         embed.add_field(
             name="Host",
@@ -2558,8 +2590,6 @@ class OrderBot(commands.Bot):
         self.tree.add_command(say_as_bot)
         self.tree.add_command(set_sticky)
         self.tree.add_command(giveaway_group)
-        self.tree.add_command(set_voided_role)
-        self.tree.add_command(set_voided_channel)
         self.tree.add_command(void_group)
         await self.tree.sync()
 

@@ -700,8 +700,8 @@ def render_order(order: dict[str, Any]) -> str:
     )
     return (
         f"-# ~~                                           {HEARTS_EMOJI}                                          ~~\n"
-        "**𓎟𓎟𓎟𓎟𓎟  tιckᧉt σrdᧉr dᧉtαιls  𓎟𓎟𓎟𓎟𓎟**\n\n"
-        f"{channel}    **(๑ᵔ⤙ᵔ๑)**    {buyer}\n"
+        "**𓎟𓎟𓎟𓎟𓎟  σrdᧉr quᧉuᧉ  𓎟𓎟𓎟𓎟𓎟**\n\n"
+        f"      {channel}    **(๑ᵔ⤙ᵔ๑)**    {buyer}\n"
         "<:covwxdot:1578690594736177222>  "
         f"**꒰ ιtᧉm ꒱**       {order['item']}\n"
         "<:covwxdot:1578690594736177222>  "
@@ -1248,8 +1248,8 @@ async def post_queue(interaction: discord.Interaction) -> None:
 
     queue_message = (
         f"-# ~~                                           {HEARTS_EMOJI}                                          ~~\n"
-        "**𓎟𓎟𓎟𓎟𓎟  tιckᧉt σrdᧉr dᧉtαιls  𓎟𓎟𓎟𓎟𓎟**\n\n"
-        f"{channel.mention}    **(๑ᵔ⤙ᵔ๑)**    {buyer_mention}\n"
+        "**𓎟𓎟𓎟𓎟𓎟  σrdᧉr quᧉuᧉ  𓎟𓎟𓎟𓎟𓎟**\n\n"
+        f"      {channel.mention}    **(๑ᵔ⤙ᵔ๑)**    {buyer_mention}\n"
         "<:covwxdot:1578690594736177222>  "
         f"**꒰ ιtᧉm ꒱**       {order['item']}\n"
         "<:covwxdot:1578690594736177222>  "

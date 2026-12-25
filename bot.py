@@ -2073,6 +2073,52 @@ async def send_tip(
         )
         return
 
+    ticket_channel = interaction.channel
+    if ticket_channel is None:
+        await interaction.response.send_message(
+            "I could not identify the ticket channel.",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        order = database.get_latest_order_for_channel(guild.id, ticket_channel.id)
+    except sqlite3.Error:
+        logger.exception("Could not retrieve an order for channel %s", ticket_channel.id)
+        await interaction.response.send_message(
+            "I could not retrieve this ticket's order. Please try again.",
+            ephemeral=True,
+        )
+        return
+
+    if order is None:
+        await interaction.response.send_message(
+            "I could not find a posted order in this ticket channel.",
+            ephemeral=True,
+        )
+        return
+
+    buyer_id = order["buyer_id"]
+    if buyer_id is None:
+        await interaction.response.send_message(
+            "This order does not have a buyer.",
+            ephemeral=True,
+        )
+        return
+
+    buyer = guild.get_member(int(buyer_id))
+    if buyer is None:
+        try:
+            buyer = await guild.fetch_member(int(buyer_id))
+        except discord.HTTPException:
+            buyer = None
+    if buyer is None:
+        await interaction.response.send_message(
+            "The buyer from this order is no longer available.",
+            ephemeral=True,
+        )
+        return
+
     try:
         channel_id = database.get_tip_channel(guild.id)
     except sqlite3.Error:
@@ -2130,7 +2176,7 @@ async def send_tip(
             "_ _            ꮺ  <:00_treat:1562793410157613156>"
             "  **tip  tip  tip  !**    ࣪    ⊹\n"
             "_ _\n"
-            f"_ _        {amount.strip()}   tip   from  {interaction.user.mention}\n"
+            f"_ _        {amount.strip()}   tip   from  {buyer.mention}\n"
             "_ _    thank   you   for   your   sugar  tip!\n"
             "_ _\n"
             "_ _ <:Bandage:1566436975416844298>"

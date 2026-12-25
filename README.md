@@ -50,7 +50,8 @@ item, Philippine date and time, feedback, and proof image.
    `/voided role:<role>`. The role is removed after the buyer vouches for the
    item they purchased.
    Set the tip destination with `/tip channel channel:<channel>`, then use
-   `/tip send amount:<text>` to post the tip in that channel.
+   `/tip send amount:<text>` from the ticket channel to post the tip for the
+   buyer on that ticket's latest order.
 
 The commands are registered globally and can take up to an hour to appear in
 Discord after the first deployment.

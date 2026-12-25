@@ -86,6 +86,14 @@ class OrderDatabase:
             )
             connection.execute(
                 """
+                CREATE TABLE IF NOT EXISTS tip_channel_settings (
+                    guild_id INTEGER PRIMARY KEY,
+                    channel_id INTEGER NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
                 CREATE TABLE IF NOT EXISTS sticky_messages (
                     guild_id INTEGER NOT NULL,
                     channel_id INTEGER PRIMARY KEY,
@@ -280,6 +288,26 @@ class OrderDatabase:
         with self.connect() as connection:
             row = connection.execute(
                 "SELECT channel_id FROM voided_channel_settings WHERE guild_id = ?",
+                (guild_id,),
+            ).fetchone()
+        return int(row["channel_id"]) if row else None
+
+    def set_tip_channel(self, guild_id: int, channel_id: int) -> None:
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO tip_channel_settings (guild_id, channel_id)
+                VALUES (?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET
+                    channel_id = excluded.channel_id
+                """,
+                (guild_id, channel_id),
+            )
+
+    def get_tip_channel(self, guild_id: int) -> int | None:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT channel_id FROM tip_channel_settings WHERE guild_id = ?",
                 (guild_id,),
             ).fetchone()
         return int(row["channel_id"]) if row else None
@@ -672,15 +700,17 @@ def render_order(order: dict[str, Any]) -> str:
     )
     return (
         f"-# ~~                                           {HEARTS_EMOJI}                                          ~~\n"
-        "**𓎟𓎟𓎟𓎟𓎟  σrdᧉr quᧉuᧉ  𓎟𓎟𓎟𓎟𓎟**\n\n"
+        "**𓎟𓎟𓎟𓎟𓎟  tιckᧉt σrdᧉr dᧉtαιls  𓎟𓎟𓎟𓎟𓎟**\n\n"
         f"{channel}    **(๑ᵔ⤙ᵔ๑)**    {buyer}\n"
         "<:covwxdot:1578690594736177222>  "
         f"**꒰ ιtᧉm ꒱**       {order['item']}\n"
         "<:covwxdot:1578690594736177222>  "
+        f"**꒰ quαntιty ꒱**       {order['quantity']}\n"
+        "<:covwxdot:1578690594736177222>  "
         f"**꒰ pαιd vια ꒱**       {order['mop']}\n"
         "<:covwxdot:1578690594736177222>  "
         f"**꒰ stαtus ꒱**       {status}\n\n"
-        f"**𓎟𓎟𓎟  sᧉrvᧉd  by  :  {supported_by}  𓎟𓎟𓎟**\n"
+        f"**𓎟𓎟𓎟  hαndlᧉd  by  :  {supported_by}  𓎟𓎟𓎟**\n"
         f"-# ~~                                           {HEARTS_EMOJI}                                          ~~"
     )
 
@@ -891,6 +921,85 @@ class OrderStatusButton(discord.ui.Button["OrderView"]):
 
         if self.status != "complete" or previous_status == "complete":
             return
+
+        guild = interaction.guild
+        buyer_id = view.order.get("buyer_id")
+        if guild is not None and buyer_id is not None:
+            try:
+                role_id = database.get_voided_role(guild.id)
+            except sqlite3.Error:
+                logger.exception("Could not retrieve voided role for guild %s", guild.id)
+                await interaction.followup.send(
+                    "The order is complete, but I could not retrieve the voided role.",
+                    ephemeral=True,
+                )
+                role_id = None
+
+            if role_id is not None:
+                role = guild.get_role(role_id)
+                if role is None:
+                    await interaction.followup.send(
+                        "The order is complete, but the configured voided role "
+                        "no longer exists. Set it again with `/voided`.",
+                        ephemeral=True,
+                    )
+                else:
+                    buyer = guild.get_member(int(buyer_id))
+                    if buyer is None:
+                        try:
+                            buyer = await guild.fetch_member(int(buyer_id))
+                        except discord.HTTPException:
+                            logger.exception(
+                                "Could not find buyer %s to assign voided role",
+                                buyer_id,
+                            )
+                            await interaction.followup.send(
+                                "The order is complete, but I could not find the "
+                                "buyer to assign the voided role.",
+                                ephemeral=True,
+                            )
+                    if buyer is not None:
+                        try:
+                            database.set_voided_order(
+                                guild.id,
+                                view.order_id,
+                                buyer.id,
+                                role.id,
+                            )
+                        except sqlite3.Error:
+                            logger.exception(
+                                "Could not track voided role for order %s",
+                                view.order_id,
+                            )
+                            await interaction.followup.send(
+                                "The order is complete, but I could not track "
+                                "the voided role for later removal.",
+                                ephemeral=True,
+                            )
+                        else:
+                            try:
+                                if role not in buyer.roles:
+                                    await buyer.add_roles(
+                                        role,
+                                        reason=f"Order {view.order_id} completed",
+                                    )
+                            except discord.HTTPException:
+                                logger.exception(
+                                    "Could not assign voided role for order %s",
+                                    view.order_id,
+                                )
+                                try:
+                                    database.delete_voided_order(view.order_id)
+                                except sqlite3.Error:
+                                    logger.exception(
+                                        "Could not remove role tracking for order %s",
+                                        view.order_id,
+                                    )
+                                await interaction.followup.send(
+                                    "The order is complete, but I could not assign "
+                                    "the voided role. Check my role permissions.",
+                                    ephemeral=True,
+                                )
 
         source_channel_id = view.order.get("submitted_channel_id")
         source_channel = None
@@ -1633,6 +1742,63 @@ async def set_vouch_channel(
     )
 
 
+@app_commands.command(
+    name="voided",
+    description="Set the role buyers receive when an order is completed",
+)
+@app_commands.default_permissions(manage_guild=True)
+@app_commands.guild_only()
+@app_commands.describe(
+    role="The role to assign to buyers until they vouch for their purchase",
+)
+async def set_voided_role(
+    interaction: discord.Interaction,
+    role: discord.Role,
+) -> None:
+    guild = interaction.guild
+    if guild is None:
+        await interaction.response.send_message(
+            "This command can only be used in a server.",
+            ephemeral=True,
+        )
+        return
+    if not interaction.permissions.manage_guild:
+        await interaction.response.send_message(
+            "You need Manage Server permission to configure the voided role.",
+            ephemeral=True,
+        )
+        return
+    bot_member = guild.me
+    if (
+        bot_member is None
+        or not bot_member.guild_permissions.manage_roles
+        or role.managed
+        or role >= bot_member.top_role
+    ):
+        await interaction.response.send_message(
+            "I need Manage Roles permission, and the configured role must be "
+            "below my highest role.",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        database.set_voided_role(guild.id, role.id)
+    except sqlite3.Error:
+        logger.exception("Could not save voided role for guild %s", guild.id)
+        await interaction.response.send_message(
+            "I could not save the voided role. Please try again.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.send_message(
+        f"Buyers will receive {role.mention} when their order is completed. "
+        "The role is removed after they vouch for the item.",
+        ephemeral=True,
+    )
+
+
 void_group = app_commands.Group(
     name="void",
     description="Send void announcements",
@@ -1809,6 +1975,191 @@ async def send_void_announcement(
 
     await interaction.followup.send(
         f"The void announcement for {user.mention} was posted in {channel.mention}.",
+        ephemeral=True,
+    )
+
+
+tip_group = app_commands.Group(
+    name="tip",
+    description="Configure and send tips",
+)
+
+
+@tip_group.command(
+    name="channel",
+    description="Set the destination channel for tips",
+)
+@app_commands.default_permissions(manage_guild=True)
+@app_commands.guild_only()
+@app_commands.describe(
+    channel="The channel where tips will be posted",
+)
+async def set_tip_channel(
+    interaction: discord.Interaction,
+    channel: discord.TextChannel,
+) -> None:
+    guild = interaction.guild
+    if guild is None:
+        await interaction.response.send_message(
+            "This command can only be used in a server.",
+            ephemeral=True,
+        )
+        return
+    if not interaction.permissions.manage_guild:
+        await interaction.response.send_message(
+            "You need Manage Server permission to configure the tip channel.",
+            ephemeral=True,
+        )
+        return
+
+    permissions = channel.permissions_for(guild.me) if guild.me else None
+    if (
+        permissions is None
+        or not permissions.view_channel
+        or not permissions.send_messages
+    ):
+        await interaction.response.send_message(
+            f"I need permission to view and send messages in {channel.mention}.",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        database.set_tip_channel(guild.id, channel.id)
+    except sqlite3.Error:
+        logger.exception("Could not save tip channel for guild %s", guild.id)
+        await interaction.response.send_message(
+            "I could not save the tip channel. Please try again.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.send_message(
+        f"Tips will be sent in {channel.mention}.",
+        ephemeral=True,
+    )
+
+
+@tip_group.command(
+    name="send",
+    description="Send a tip to the configured tip channel",
+)
+@app_commands.default_permissions(manage_messages=True)
+@app_commands.guild_only()
+@app_commands.describe(
+    amount="The tip amount",
+)
+async def send_tip(
+    interaction: discord.Interaction,
+    amount: app_commands.Range[str, 1, 100],
+) -> None:
+    guild = interaction.guild
+    if guild is None:
+        await interaction.response.send_message(
+            "This command can only be used in a server.",
+            ephemeral=True,
+        )
+        return
+    if not interaction.permissions.manage_messages:
+        await interaction.response.send_message(
+            "You need Manage Messages permission to send tips.",
+            ephemeral=True,
+        )
+        return
+    if not amount.strip():
+        await interaction.response.send_message(
+            "The tip amount cannot be empty.",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        channel_id = database.get_tip_channel(guild.id)
+    except sqlite3.Error:
+        logger.exception("Could not retrieve tip channel for guild %s", guild.id)
+        await interaction.response.send_message(
+            "I could not retrieve the tip channel. Please try again.",
+            ephemeral=True,
+        )
+        return
+
+    if channel_id is None:
+        await interaction.response.send_message(
+            "No tip channel is configured. Run `/tip channel channel:<channel>` first.",
+            ephemeral=True,
+        )
+        return
+
+    channel = guild.get_channel(channel_id)
+    if not isinstance(channel, discord.TextChannel):
+        await interaction.response.send_message(
+            "The configured tip channel is unavailable. Set it again with "
+            "`/tip channel`.",
+            ephemeral=True,
+        )
+        return
+
+    permissions = channel.permissions_for(guild.me) if guild.me else None
+    if (
+        permissions is None
+        or not permissions.view_channel
+        or not permissions.send_messages
+    ):
+        await interaction.response.send_message(
+            f"I need permission to view and send messages in {channel.mention}.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.defer(ephemeral=True)
+    try:
+        tip_message = (
+            "_ _ <:dolcevita:1567562931326025738>"
+            "<:dolcevita:1567562829001658428>"
+            "<:dolcevita:1567562931326025738>"
+            "<:dolcevita:1567562829001658428>"
+            "<:dolcevita:1567562931326025738>"
+            "<:dolcevita:1567562829001658428>"
+            "<:dolcevita:1567562931326025738>"
+            "<:dolcevita:1567562829001658428>"
+            "<:dolcevita:1567562931326025738>"
+            "<:dolcevita:1567562829001658428>"
+            "<:dolcevita:1567562931326025738>"
+            "<:dolcevita:1567562829001658428>\n"
+            "_ _\n"
+            "_ _            ꮺ  <:00_treat:1562793410157613156>"
+            "  **tip  tip  tip  !**    ࣪    ⊹\n"
+            "_ _\n"
+            f"_ _        {amount.strip()}   tip   from  {interaction.user.mention}\n"
+            "_ _    thank   you   for   your   sugar  tip!\n"
+            "_ _\n"
+            "_ _ <:Bandage:1566436975416844298>"
+            "<:Bandage:1566436975416844298>"
+            "<:Bandage:1566436975416844298>"
+            "<:Bandage:1566436975416844298>"
+            "<:Bandage:1566436975416844298>"
+            "<:Bandage:1566436975416844298>"
+            "<:Bandage:1566436975416844298>"
+            "<:Bandage:1566436975416844298>"
+            "<:Bandage:1566436975416844298>"
+            "<:Bandage:1566436975416844298>"
+            "<:Bandage:1566436975416844298>"
+            "<:Bandage:1566436975416844298>"
+        )
+        await channel.send(
+            content=tip_message,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    except discord.HTTPException:
+        logger.exception("Could not post a tip in guild %s", guild.id)
+        await interaction.followup.send(
+            "I could not post the tip. Check my channel permissions and try again.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.followup.send(
+        f"The tip was posted in {channel.mention}.",
         ephemeral=True,
     )
 
@@ -2621,10 +2972,12 @@ class OrderBot(commands.Bot):
         self.tree.add_command(set_order_channel)
         self.tree.add_command(send_vouch)
         self.tree.add_command(set_vouch_channel)
+        self.tree.add_command(set_voided_role)
         self.tree.add_command(say_as_bot)
         self.tree.add_command(set_sticky)
         self.tree.add_command(giveaway_group)
         self.tree.add_command(void_group)
+        self.tree.add_command(tip_group)
         await self.tree.sync()
 
         for row in database.get_orders_with_messages():

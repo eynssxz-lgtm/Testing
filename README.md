@@ -1,8 +1,8 @@
 # Discord Order Bot
 
 A Discord.py bot with globally registered `/order`, `/queue`, `/order-channel`,
-`/vouch`, `/vouch-channel`, `/say`, `/sticky`, `/giveaway`, and `/void`
-commands.
+`/vouch`, `/vouch-channel`, `/voided`, `/say`, `/sticky`, `/giveaway`, `/void`,
+and `/tip` commands.
 Orders have gray Processing, Complete, and Cancel buttons. Marking an order
 Complete updates its card with the completion template and posts the warranty
 policy reminder separately in the channel where `/order` was used, with the
@@ -19,11 +19,12 @@ item, Philippine date and time, feedback, and proof image.
 3. Start the worker with `python bot.py` (Railway also recognizes the included
    `Procfile`).
 4. Invite the bot with the `bot` and `applications.commands` scopes. It needs
-   permission to view and send messages in the order, ticket, vouch, say, and
-   void-announcement channels, and to attach files in the vouch channel. Staff
+   permission to view and send messages in the order, ticket, vouch, say, tip,
+   and void-announcement channels, and to attach files in the vouch channel. Staff
    need **Manage Server** to configure destination channels, **Manage Messages**
-   to change order status or use `/say`, and **Manage Roles** to send void
-   announcements.
+   to change order status or use `/say`, and **Manage Roles** to configure the
+   voided role and send void announcements. The bot also needs **Manage Roles**,
+   with its highest role above the configured buyer role.
 5. In your server, run `/order-channel` and `/vouch-channel` to select the
    destinations. Submit orders with `/order` in the relevant ticket channel,
    and use the `buyer` field to select the buyer. Then use `/queue` there to post
@@ -45,6 +46,11 @@ item, Philippine date and time, feedback, and proof image.
    `/void channel channel:<channel>`, then use
    `/void send user:<member> item:<text> reason:<text>` to post the void notice
    there.
+   Configure the role assigned to buyers when an order is completed with
+   `/voided role:<role>`. The role is removed after the buyer vouches for the
+   item they purchased.
+   Set the tip destination with `/tip channel channel:<channel>`, then use
+   `/tip send amount:<text>` to post the tip in that channel.
 
 The commands are registered globally and can take up to an hour to appear in
 Discord after the first deployment.

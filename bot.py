@@ -525,24 +525,6 @@ class OrderDatabase:
                 (guild_id, buyer_id),
             ).fetchone()
 
-    def has_other_pending_void_orders(
-        self,
-        guild_id: int,
-        buyer_id: int,
-        order_id: int,
-    ) -> bool:
-        with self.connect() as connection:
-            row = connection.execute(
-                """
-                SELECT 1
-                FROM voided_orders
-                WHERE guild_id = ? AND buyer_id = ? AND order_id != ?
-                LIMIT 1
-                """,
-                (guild_id, buyer_id, order_id),
-            ).fetchone()
-        return row is not None
-
     def delete_voided_order(self, order_id: int) -> None:
         with self.connect() as connection:
             connection.execute(
@@ -1405,6 +1387,7 @@ class VouchConfirmationView(discord.ui.LayoutView):
         self,
         requester_id: int,
         channel: discord.TextChannel,
+        source_channel: discord.TextChannel | discord.Thread,
         buyer: discord.Member,
         item: str,
         vouched_at: datetime,
@@ -1415,6 +1398,7 @@ class VouchConfirmationView(discord.ui.LayoutView):
         super().__init__(timeout=300)
         self.requester_id = requester_id
         self.channel = channel
+        self.source_channel = source_channel
         self.buyer = buyer
         self.item = item
         self.vouched_at = vouched_at
@@ -1454,6 +1438,43 @@ class VouchConfirmationView(discord.ui.LayoutView):
         self.container.add_item(discord.ui.Separator())
         self.container.add_item(discord.ui.TextDisplay(message))
 
+    async def post_vouch_to_channel(
+        self,
+        channel: discord.TextChannel | discord.Thread,
+    ) -> discord.Message:
+        return await channel.send(
+            view=build_vouch_view(
+                self.buyer,
+                self.item,
+                self.vouched_at,
+                self.feedback,
+                self.proof_filename,
+            ),
+            file=discord.File(
+                BytesIO(self.proof_data),
+                filename=self.proof_filename,
+            ),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    async def post_confirmed_vouch(
+        self,
+    ) -> tuple[discord.Message, bool]:
+        vouch_message = await self.post_vouch_to_channel(self.channel)
+        if self.source_channel.id == self.channel.id:
+            return vouch_message, True
+
+        try:
+            await self.post_vouch_to_channel(self.source_channel)
+        except discord.HTTPException:
+            logger.exception(
+                "Vouch was posted to archive channel %s but not source channel %s",
+                self.channel.id,
+                self.source_channel.id,
+            )
+            return vouch_message, False
+        return vouch_message, True
+
     async def clear_voided_role_after_vouch(
         self,
         interaction: discord.Interaction,
@@ -1469,18 +1490,12 @@ class VouchConfirmationView(discord.ui.LayoutView):
                 return
 
             order_id = int(pending_order["order_id"])
-            has_other_orders = database.has_other_pending_void_orders(
-                guild.id,
-                self.buyer.id,
-                order_id,
-            )
-            if not has_other_orders:
-                role = guild.get_role(int(pending_order["role_id"]))
-                if role is not None and role in self.buyer.roles:
-                    await self.buyer.remove_roles(
-                        role,
-                        reason=f"Order {order_id} was vouched",
-                    )
+            role = guild.get_role(int(pending_order["role_id"]))
+            if role is not None and role in self.buyer.roles:
+                await self.buyer.remove_roles(
+                    role,
+                    reason=f"Order {order_id} was vouched",
+                )
 
             database.delete_voided_order(order_id)
         except (discord.HTTPException, sqlite3.Error):
@@ -1516,7 +1531,7 @@ class VouchConfirmationView(discord.ui.LayoutView):
         if not confirm:
             self.finished = True
             self.set_buttons_disabled(True)
-            self.add_status("Cancelled. Nothing was sent to the vouch channel.")
+            self.add_status("Cancelled. Nothing was posted.")
             await interaction.response.edit_message(view=self)
             return
 
@@ -1525,20 +1540,7 @@ class VouchConfirmationView(discord.ui.LayoutView):
         await interaction.response.edit_message(view=self)
 
         try:
-            vouch_message = await self.channel.send(
-                view=build_vouch_view(
-                    self.buyer,
-                    self.item,
-                    self.vouched_at,
-                    self.feedback,
-                    self.proof_filename,
-                ),
-                file=discord.File(
-                    BytesIO(self.proof_data),
-                    filename=self.proof_filename,
-                ),
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
+            vouch_message, source_vouch_posted = await self.post_confirmed_vouch()
         except discord.HTTPException:
             logger.exception(
                 "Could not post a vouch in guild %s",
@@ -1596,7 +1598,18 @@ class VouchConfirmationView(discord.ui.LayoutView):
         await self.clear_voided_role_after_vouch(interaction)
         self.finished = True
         self.sending = False
-        self.add_status(f"Vouch posted in {self.channel.mention}.")
+        status = f"Vouch posted in {self.channel.mention}."
+        if not source_vouch_posted:
+            status += (
+                f" I could not also post it in {self.source_channel.mention}."
+            )
+            await interaction.followup.send(
+                f"The vouch was posted in {self.channel.mention}, but I could "
+                f"not also post it in {self.source_channel.mention}. Check my "
+                "channel permissions.",
+                ephemeral=True,
+            )
+        self.add_status(status)
         try:
             await interaction.message.edit(view=self)
         except discord.HTTPException:
@@ -1648,6 +1661,13 @@ async def send_vouch(
         )
         return
     buyer = interaction.user
+    source_channel = interaction.channel
+    if not isinstance(source_channel, (discord.TextChannel, discord.Thread)):
+        await interaction.response.send_message(
+            "I can only post a vouch from a text channel or thread.",
+            ephemeral=True,
+        )
+        return
 
     if not proof.content_type or not proof.content_type.startswith("image/"):
         await interaction.response.send_message(
@@ -1687,6 +1707,31 @@ async def send_vouch(
         )
         return
 
+    if source_channel.id != channel.id:
+        source_permissions = (
+            source_channel.permissions_for(guild.me) if guild.me else None
+        )
+        can_send_to_source = (
+            source_permissions.send_messages_in_threads
+            if isinstance(source_channel, discord.Thread)
+            and source_permissions is not None
+            else source_permissions.send_messages
+            if source_permissions is not None
+            else False
+        )
+        if (
+            source_permissions is None
+            or not source_permissions.view_channel
+            or not can_send_to_source
+            or not source_permissions.attach_files
+        ):
+            await interaction.response.send_message(
+                f"I need permission to view, send messages, and attach files in "
+                f"{source_channel.mention}.",
+                ephemeral=True,
+            )
+            return
+
     await interaction.response.defer(ephemeral=True)
     try:
         proof_data = await proof.read()
@@ -1694,6 +1739,7 @@ async def send_vouch(
         view = VouchConfirmationView(
             interaction.user.id,
             channel,
+            source_channel,
             buyer,
             item,
             vouched_at,

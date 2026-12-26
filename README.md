@@ -32,9 +32,9 @@ item, Philippine date and time, feedback, and proof image.
    `/order`, with you listed as support.
    Use `/vouch` with the item,
    feedback, and an image attachment to preview a vouch as the buyer who ran
-   the command, then confirm
-   sending it or cancel. Use `/say` with a message to post it as the bot in the
-   channel where the command was entered.
+   the command, then confirm to post it in both the configured vouch channel
+   and the channel where `/vouch` was run, or cancel. Use `/say` with a message
+   to post it as the bot in the channel where the command was entered.
    Use `/sticky message:<text>` in a channel to keep that text at the bottom;
    run `/sticky` again without a message to remove it.
    Start a giveaway with `/giveaway start prize:<prize> host:<member>

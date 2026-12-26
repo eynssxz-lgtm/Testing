@@ -22,7 +22,14 @@ logging.basicConfig(
 )
 logger = logging.getLogger("order-bot")
 
-DATABASE_PATH = Path(os.getenv("DATABASE_PATH", "data/orders.sqlite3"))
+def _resolve_database_path(configured_path: str | None) -> Path:
+    path = Path(configured_path or "data/orders.sqlite3").expanduser()
+    if not path.is_absolute():
+        path = Path(__file__).resolve().parent / path
+    return path
+
+
+DATABASE_PATH = _resolve_database_path(os.getenv("DATABASE_PATH"))
 ORDER_EMOJI = "<a:013Pink_Cupcake:1562794331364925453>"
 COMPLETE_EMOJI = "<a:038:1564587245464330270>"
 HEARTS_EMOJI = "<a:hearts7:1562814717481844808>"

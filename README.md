@@ -60,4 +60,5 @@ Channel settings, order statuses, and pending voided orders are stored in SQLite
 Railway's filesystem is ephemeral by default; attach a persistent volume and set
 `DATABASE_PATH` to a file on that volume (for example `/data/orders.sqlite3`)
 to keep them across redeployments. Without a volume, data is kept only for the
-current deployment.
+current deployment. Relative `DATABASE_PATH` values are resolved from the
+directory containing `bot.py`.

@@ -1208,9 +1208,12 @@ async def post_queue(interaction: discord.Interaction) -> None:
         return
 
     try:
-        order = database.get_latest_order_for_channel(guild.id, channel.id)
+        order = database.get_latest_order_for_channel(guild.id, ticket_channel.id)
     except sqlite3.Error:
-        logger.exception("Could not retrieve an order for channel %s", channel.id)
+        logger.exception(
+            "Could not retrieve an order for channel %s",
+            ticket_channel.id,
+        )
         await interaction.response.send_message(
             "I could not retrieve this ticket's order. Please try again.",
             ephemeral=True,
@@ -1234,9 +1237,9 @@ async def post_queue(interaction: discord.Interaction) -> None:
                 ephemeral=True,
             )
             return
-        buyer_mention = buyer.mention
+        buyer_id = buyer.id
     else:
-        buyer_mention = f"<@{int(buyer_id)}>"
+        buyer_id = int(buyer_id)
 
     permissions = channel.permissions_for(guild.me) if guild.me else None
     can_send = (
@@ -1253,21 +1256,17 @@ async def post_queue(interaction: discord.Interaction) -> None:
         )
         return
 
-    queue_message = (
-        f"-# ~~                                           {HEARTS_EMOJI}                                          ~~\n"
-        "**𓎟𓎟𓎟𓎟𓎟  σrdᧉr quᧉuᧉ  𓎟𓎟𓎟𓎟𓎟**\n\n"
-        f"      {channel.mention}    **(๑ᵔ⤙ᵔ๑)**    {buyer_mention}\n"
-        "<:covwxdot:1578690594736177222>  "
-        f"**꒰ ιtᧉm ꒱**       {order['item']}\n"
-        "<:covwxdot:1578690594736177222>  "
-        f"**꒰ quαntιty ꒱**       {order['quantity']}\n"
-        "<:covwxdot:1578690594736177222>  "
-        f"**꒰ pαιd vια ꒱**       {order['mop']}\n"
-        "<:covwxdot:1578690594736177222>  "
-        "**꒰ stαtus ꒱**       Processing\n\n"
-        f"**𓎟𓎟𓎟  hαndlᧉd  by  :  {support_member.mention}  𓎟𓎟𓎟**\n"
-        f"-# ~~                                           {HEARTS_EMOJI}                                          ~~"
-    )
+    queue_order = {
+        "status": order["status"],
+        "buyer_id": buyer_id,
+        "supported_by_id": support_member.id,
+        "item": order["item"],
+        "quantity": order["quantity"],
+        "mop": order["mop"],
+        "submitted_channel_id": ticket_channel.id,
+        "submitted_channel_name": ticket_channel.mention,
+    }
+    queue_message = render_order(queue_order)
 
     await interaction.response.defer(ephemeral=True)
     try:

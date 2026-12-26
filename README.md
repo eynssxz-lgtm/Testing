@@ -28,7 +28,8 @@ item, Philippine date and time, feedback, and proof image.
 5. In your server, run `/order-channel` and `/vouch-channel` to select the
    destinations. Submit orders with `/order` in the relevant ticket channel,
    and use the `buyer` field to select the buyer. Then use `/queue` there to post
-   the ticket-specific details of its latest order, with you listed as support.
+   the ticket-specific details of its latest order using the same card format as
+   `/order`, with you listed as support.
    Use `/vouch` with the item,
    feedback, and an image attachment to preview a vouch as the buyer who ran
    the command, then confirm

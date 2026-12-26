@@ -2,10 +2,29 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bot import OrderDatabase, _resolve_database_path
+from bot import OrderDatabase, _resolve_database_path, render_order
 
 
 class DatabaseSettingsTests(unittest.TestCase):
+    def test_render_order_matches_queue_card_format_and_status(self) -> None:
+        rendered = render_order({
+            "status": "complete",
+            "buyer_id": 42,
+            "supported_by_id": 7,
+            "item": "Test item",
+            "quantity": 2,
+            "mop": "GCash",
+            "submitted_channel_id": 99,
+            "submitted_channel_name": "test-ticket",
+        })
+
+        self.assertIn("σrdᧉr quᧉuᧉ", rendered)
+        self.assertIn("<#99>", rendered)
+        self.assertIn("<@42>", rendered)
+        self.assertIn("Test item", rendered)
+        self.assertIn("Complete", rendered)
+        self.assertIn("<@7>", rendered)
+
     def test_default_database_path_is_independent_of_launch_directory(self) -> None:
         expected = Path(__file__).resolve().parents[1] / "data" / "orders.sqlite3"
 

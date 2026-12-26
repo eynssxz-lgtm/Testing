@@ -1,8 +1,8 @@
 # Discord Order Bot
 
 A Discord.py bot with globally registered `/order`, `/queue`, `/order-channel`,
-`/vouch`, `/vouch-channel`, `/voided`, `/say`, `/sticky`, `/giveaway`, `/void`,
-and `/tip` commands.
+`/vouch`, `/vouch-channel`, `/voided`, `/say`, `/sticky`, `/autoresponder`,
+`/giveaway`, `/void`, and `/tip` commands.
 Orders have gray Processing, Complete, and Cancel buttons. Marking an order
 Complete updates its card with the completion template and posts the warranty
 policy reminder separately in the channel where `/order` was used, with the
@@ -20,16 +20,24 @@ item, Philippine date and time, feedback, and proof image.
    `Procfile`).
 4. Invite the bot with the `bot` and `applications.commands` scopes. It needs
    permission to view and send messages in the order, ticket, vouch, say, tip,
-   and void-announcement channels, and to attach files in the vouch channel. Staff
-   need **Manage Server** to configure destination channels, **Manage Messages**
-   to change order status or use `/say`, and **Manage Roles** to configure the
-   voided role and send void announcements. The bot also needs **Manage Roles**,
-   with its highest role above the configured buyer role.
+   and void-announcement channels, and to attach files in the vouch channel. It
+   also needs **Manage Messages** in channels where it should delete autoresponder
+   triggers. Staff need **Manage Server** to configure destination channels,
+   **Manage Messages** to change order status, manage autoresponders, or use
+   `/say`, and **Manage Roles** to configure the voided role and send void
+   announcements. The bot also needs **Manage Roles**, with its highest role
+   above the configured buyer role.
 5. In your server, run `/order-channel` and `/vouch-channel` to select the
    destinations. Submit orders with `/order` in the relevant ticket channel,
    and use the `buyer` field to select the buyer. Then use `/queue` there to post
    the ticket-specific details of its latest order using the same card format as
    `/order`, with you listed as support.
+   Add automatic replies with `/autoresponder add trigger:<text> text:<text>
+   image:<image>`; text and image are optional, but at least one is required.
+   When someone sends the trigger, the bot deletes that message and sends the
+   configured response.
+   Edit one with `/autoresponder edit trigger:<text> text:<text> image:<image>`
+   or remove it with `/autoresponder remove trigger:<text>`.
    Use `/vouch` with the item,
    feedback, and an image attachment to preview a vouch as the buyer who ran
    the command, then confirm to post it in both the configured vouch channel

@@ -111,6 +111,17 @@ class OrderDatabase:
             )
             connection.execute(
                 """
+                CREATE TABLE IF NOT EXISTS autoresponders (
+                    guild_id INTEGER NOT NULL,
+                    trigger TEXT NOT NULL,
+                    response_text TEXT,
+                    image_url TEXT,
+                    PRIMARY KEY (guild_id, trigger)
+                )
+                """
+            )
+            connection.execute(
+                """
                 CREATE TABLE IF NOT EXISTS orders (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     guild_id INTEGER NOT NULL,
@@ -373,6 +384,127 @@ class OrderDatabase:
                 "DELETE FROM sticky_messages WHERE channel_id = ?",
                 (channel_id,),
             )
+
+    def add_autoresponder(
+        self,
+        guild_id: int,
+        trigger: str,
+        response_text: str | None,
+        image_url: str | None,
+    ) -> None:
+        with self.connect() as connection:
+            existing = connection.execute(
+                """
+                SELECT trigger
+                FROM autoresponders
+                WHERE guild_id = ? AND lower(trim(trigger)) = lower(trim(?))
+                """,
+                (guild_id, trigger),
+            ).fetchone()
+            if existing is not None:
+                connection.execute(
+                    """
+                    UPDATE autoresponders
+                    SET trigger = ?, response_text = ?, image_url = ?
+                    WHERE guild_id = ? AND lower(trim(trigger)) = lower(trim(?))
+                    """,
+                    (trigger.strip(), response_text, image_url, guild_id, trigger),
+                )
+            else:
+                connection.execute(
+                    """
+                    INSERT INTO autoresponders (
+                        guild_id, trigger, response_text, image_url
+                    )
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (guild_id, trigger.strip(), response_text, image_url),
+                )
+
+    def set_autoresponder(
+        self,
+        guild_id: int,
+        trigger: str,
+        response_text: str | None,
+        image_url: str | None,
+    ) -> None:
+        self.add_autoresponder(guild_id, trigger, response_text, image_url)
+
+    def edit_autoresponder(
+        self,
+        guild_id: int,
+        trigger: str,
+        response_text: str | None = None,
+        image_url: str | None = None,
+    ) -> bool:
+        with self.connect() as connection:
+            existing = connection.execute(
+                """
+                SELECT response_text, image_url
+                FROM autoresponders
+                WHERE guild_id = ? AND lower(trim(trigger)) = lower(trim(?))
+                """,
+                (guild_id, trigger),
+            ).fetchone()
+            if existing is None:
+                return False
+            updated_text = (
+                existing["response_text"]
+                if response_text is None
+                else response_text
+            )
+            updated_image = (
+                existing["image_url"]
+                if image_url is None
+                else image_url
+            )
+            connection.execute(
+                """
+                UPDATE autoresponders
+                SET response_text = ?, image_url = ?
+                WHERE guild_id = ? AND lower(trim(trigger)) = lower(trim(?))
+                """,
+                (updated_text, updated_image, guild_id, trigger),
+            )
+        return True
+
+    def get_autoresponder(
+        self,
+        guild_id: int,
+        trigger: str,
+    ) -> sqlite3.Row | None:
+        with self.connect() as connection:
+            return connection.execute(
+                """
+                SELECT guild_id, trigger, response_text, image_url
+                FROM autoresponders
+                WHERE guild_id = ? AND lower(trim(trigger)) = lower(trim(?))
+                """,
+                (guild_id, trigger),
+            ).fetchone()
+
+    def get_autoresponders(self, guild_id: int) -> list[sqlite3.Row]:
+        with self.connect() as connection:
+            return connection.execute(
+                """
+                SELECT guild_id, trigger, response_text, image_url
+                FROM autoresponders
+                WHERE guild_id = ?
+                ORDER BY lower(trigger), trigger
+                """,
+                (guild_id,),
+            ).fetchall()
+
+    def remove_autoresponder(self, guild_id: int, trigger: str) -> bool:
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                DELETE FROM autoresponders
+                WHERE guild_id = ? AND lower(trim(trigger)) = lower(trim(?))
+                """,
+                (guild_id, trigger),
+            )
+        return cursor.rowcount > 0
 
     def create_order(
         self,
@@ -2414,6 +2546,203 @@ async def set_sticky(
     await interaction.delete_original_response()
 
 
+autoresponder_group = app_commands.Group(
+    name="autoresponder",
+    description="Create and manage automatic responses",
+)
+
+
+@autoresponder_group.command(
+    name="add",
+    description="Add an automatic text or image response",
+)
+@app_commands.default_permissions(manage_messages=True)
+@app_commands.guild_only()
+@app_commands.describe(
+    trigger="The message that triggers the response",
+    text="Optional text response",
+    image="Optional image response",
+)
+async def add_autoresponder(
+    interaction: discord.Interaction,
+    trigger: app_commands.Range[str, 1, 100],
+    text: app_commands.Range[str, 1, 2000] | None = None,
+    image: discord.Attachment | None = None,
+) -> None:
+    guild = interaction.guild
+    if guild is None:
+        await interaction.response.send_message(
+            "This command can only be used in a server.",
+            ephemeral=True,
+        )
+        return
+    if not interaction.permissions.manage_messages:
+        await interaction.response.send_message(
+            "You need Manage Messages permission to use `/autoresponder`.",
+            ephemeral=True,
+        )
+        return
+    if not trigger.strip():
+        await interaction.response.send_message(
+            "The autoresponder trigger cannot be empty.",
+            ephemeral=True,
+        )
+        return
+    if text is None and image is None:
+        await interaction.response.send_message(
+            "Provide either text or an image for the autoresponder.",
+            ephemeral=True,
+        )
+        return
+    if image is not None and (
+        not image.content_type or not image.content_type.startswith("image/")
+    ):
+        await interaction.response.send_message(
+            "The autoresponder image must be an image attachment.",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        database.add_autoresponder(
+            guild.id,
+            trigger.strip(),
+            text,
+            image.url if image is not None else None,
+        )
+    except sqlite3.Error:
+        logger.exception("Could not add autoresponder in guild %s", guild.id)
+        await interaction.response.send_message(
+            "I could not save that autoresponder. Please try again.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.send_message(
+        f"Added an autoresponder for `{trigger.strip()}`.",
+        ephemeral=True,
+    )
+
+
+@autoresponder_group.command(
+    name="edit",
+    description="Edit an autoresponder's text or image",
+)
+@app_commands.default_permissions(manage_messages=True)
+@app_commands.guild_only()
+@app_commands.describe(
+    trigger="The message trigger to edit",
+    text="Optional new text response",
+    image="Optional new image response",
+)
+async def edit_autoresponder(
+    interaction: discord.Interaction,
+    trigger: app_commands.Range[str, 1, 100],
+    text: app_commands.Range[str, 1, 2000] | None = None,
+    image: discord.Attachment | None = None,
+) -> None:
+    guild = interaction.guild
+    if guild is None:
+        await interaction.response.send_message(
+            "This command can only be used in a server.",
+            ephemeral=True,
+        )
+        return
+    if not interaction.permissions.manage_messages:
+        await interaction.response.send_message(
+            "You need Manage Messages permission to use `/autoresponder`.",
+            ephemeral=True,
+        )
+        return
+    if text is None and image is None:
+        await interaction.response.send_message(
+            "Provide either new text or a new image to edit.",
+            ephemeral=True,
+        )
+        return
+    if image is not None and (
+        not image.content_type or not image.content_type.startswith("image/")
+    ):
+        await interaction.response.send_message(
+            "The autoresponder image must be an image attachment.",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        edited = database.edit_autoresponder(
+            guild.id,
+            trigger.strip(),
+            text,
+            image.url if image is not None else None,
+        )
+    except sqlite3.Error:
+        logger.exception("Could not edit autoresponder in guild %s", guild.id)
+        await interaction.response.send_message(
+            "I could not update that autoresponder. Please try again.",
+            ephemeral=True,
+        )
+        return
+    if not edited:
+        await interaction.response.send_message(
+            f"No autoresponder was found for `{trigger.strip()}`.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.send_message(
+        f"Updated the autoresponder for `{trigger.strip()}`.",
+        ephemeral=True,
+    )
+
+
+@autoresponder_group.command(
+    name="remove",
+    description="Remove an autoresponder",
+)
+@app_commands.default_permissions(manage_messages=True)
+@app_commands.guild_only()
+@app_commands.describe(trigger="The message trigger to remove")
+async def remove_autoresponder(
+    interaction: discord.Interaction,
+    trigger: app_commands.Range[str, 1, 100],
+) -> None:
+    guild = interaction.guild
+    if guild is None:
+        await interaction.response.send_message(
+            "This command can only be used in a server.",
+            ephemeral=True,
+        )
+        return
+    if not interaction.permissions.manage_messages:
+        await interaction.response.send_message(
+            "You need Manage Messages permission to use `/autoresponder`.",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        removed = database.remove_autoresponder(guild.id, trigger.strip())
+    except sqlite3.Error:
+        logger.exception("Could not remove autoresponder in guild %s", guild.id)
+        await interaction.response.send_message(
+            "I could not remove that autoresponder. Please try again.",
+            ephemeral=True,
+        )
+        return
+    if not removed:
+        await interaction.response.send_message(
+            f"No autoresponder was found for `{trigger.strip()}`.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.send_message(
+        f"Removed the autoresponder for `{trigger.strip()}`.",
+        ephemeral=True,
+    )
+
+
 giveaway_group = app_commands.Group(
     name="giveaway",
     description="Create and manage giveaways",
@@ -3033,6 +3362,43 @@ class OrderBot(commands.Bot):
         if message.author.bot:
             return
 
+        if message.guild is not None:
+            try:
+                autoresponder = database.get_autoresponder(
+                    message.guild.id,
+                    message.content,
+                )
+            except sqlite3.Error:
+                logger.exception(
+                    "Could not look up autoresponder in guild %s",
+                    message.guild.id,
+                )
+                autoresponder = None
+
+            if autoresponder is not None:
+                embed = None
+                if autoresponder["image_url"]:
+                    embed = discord.Embed()
+                    embed.set_image(url=autoresponder["image_url"])
+                try:
+                    await message.delete()
+                except discord.HTTPException:
+                    logger.exception(
+                        "Could not delete autoresponder trigger message %s",
+                        message.id,
+                    )
+                try:
+                    await message.channel.send(
+                        content=autoresponder["response_text"],
+                        embed=embed,
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
+                except discord.HTTPException:
+                    logger.exception(
+                        "Could not send autoresponder in channel %s",
+                        message.channel.id,
+                    )
+
         sticky = database.get_sticky(message.channel.id)
         if sticky is not None:
             previous_task = self.sticky_tasks.pop(message.channel.id, None)
@@ -3073,6 +3439,7 @@ class OrderBot(commands.Bot):
         self.tree.add_command(set_voided_role)
         self.tree.add_command(say_as_bot)
         self.tree.add_command(set_sticky)
+        self.tree.add_command(autoresponder_group)
         self.tree.add_command(giveaway_group)
         self.tree.add_command(void_group)
         self.tree.add_command(tip_group)

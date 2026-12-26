@@ -2,10 +2,12 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call, patch
 
 from bot import (
     OrderDatabase,
+    OrderBot,
     VouchConfirmationView,
     _resolve_database_path,
     render_order,
@@ -106,6 +108,75 @@ class DatabaseSettingsTests(unittest.TestCase):
 
             self.assertEqual(database.get_vouch_channel(guild_id=1), 10)
             self.assertEqual(database.get_voided_channel(guild_id=1), 20)
+
+    def test_autoresponder_add_edit_and_remove(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = OrderDatabase(Path(directory) / "orders.sqlite3")
+            database.initialize()
+
+            database.add_autoresponder(
+                guild_id=1,
+                trigger="Hello",
+                response_text="Welcome!",
+                image_url=None,
+            )
+
+            autoresponder = database.get_autoresponder(
+                guild_id=1,
+                trigger="hello",
+            )
+            self.assertIsNotNone(autoresponder)
+            self.assertEqual(autoresponder["response_text"], "Welcome!")
+
+            self.assertTrue(
+                database.edit_autoresponder(
+                    guild_id=1,
+                    trigger="HELLO",
+                    response_text="Welcome back!",
+                    image_url="https://example.com/image.png",
+                )
+            )
+            autoresponder = database.get_autoresponder(guild_id=1, trigger="Hello")
+            self.assertEqual(autoresponder["response_text"], "Welcome back!")
+            self.assertEqual(
+                autoresponder["image_url"],
+                "https://example.com/image.png",
+            )
+
+            self.assertTrue(database.remove_autoresponder(guild_id=1, trigger="hello"))
+            self.assertIsNone(database.get_autoresponder(guild_id=1, trigger="hello"))
+
+    def test_autoresponder_deletes_trigger_before_sending_response(self) -> None:
+        events: list[str] = []
+        message = Mock()
+        message.author.bot = False
+        message.guild.id = 1
+        message.content = "hello"
+        message.id = 123
+        message.channel.id = 2
+        message.delete = AsyncMock(side_effect=lambda: events.append("delete"))
+        message.channel.send = AsyncMock(
+            side_effect=lambda **kwargs: events.append("send")
+        )
+        bot = SimpleNamespace(process_commands=AsyncMock())
+
+        with patch("bot.database") as mock_database:
+            mock_database.get_autoresponder.return_value = {
+                "response_text": "Welcome!",
+                "image_url": None,
+            }
+            mock_database.get_sticky.return_value = None
+
+            asyncio.run(OrderBot.on_message(bot, message))
+
+        self.assertEqual(events, ["delete", "send"])
+        message.channel.send.assert_awaited_once()
+        sent_response = message.channel.send.await_args.kwargs
+        self.assertEqual(sent_response["content"], "Welcome!")
+        self.assertIsNone(sent_response["embed"])
+        self.assertFalse(sent_response["allowed_mentions"].everyone)
+        self.assertFalse(sent_response["allowed_mentions"].users)
+        self.assertFalse(sent_response["allowed_mentions"].roles)
 
 
 if __name__ == "__main__":
